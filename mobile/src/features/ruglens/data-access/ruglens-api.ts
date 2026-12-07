@@ -62,7 +62,7 @@ export interface RadarResponse {
   attribution: string
 }
 
-export const DEFAULT_PROXY_URL = 'http://localhost:8787'
+export const DEFAULT_PROXY_URL = 'https://ruglens-seeker-ko4k.onrender.com'
 
 export const SOLANA_QUICK_PRESETS: Array<{ symbol: string; name: string; address: string }> = [
   { symbol: 'SOL', name: 'Wrapped SOL', address: 'So11111111111111111111111111111111111111112' },
