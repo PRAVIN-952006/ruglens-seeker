@@ -70,8 +70,6 @@ function AppTabs() {
           title: 'Alerts',
         }}
       />
-      <Tabs.Screen name="tools" options={{ href: null }} />
-      <Tabs.Screen name="settings" options={{ href: null }} />
     </Tabs>
   )
 }

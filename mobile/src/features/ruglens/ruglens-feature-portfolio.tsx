@@ -11,33 +11,91 @@ import { WalletFeatureBalance } from '@/features/wallet/wallet-feature-balance'
 import { useSeekerIdentity } from '@/features/ruglens/data-access/use-seeker-identity'
 import {
   fetchDemoPortfolioAudit,
+  fetchMainnetWalletHoldings,
+  fetchPortfolioAudit,
   formatUsdCompact,
+  type PortfolioAuditResponse,
   type PortfolioHolding,
 } from '@/features/ruglens/data-access/ruglens-api'
-import { $proxyUrl, $selectedScanAddress } from '@/features/ruglens/data-access/watchlist-store'
+import {
+  $judgePreviewSgt,
+  $proxyUrl,
+  $selectedScanAddress,
+} from '@/features/ruglens/data-access/watchlist-store'
+
+interface PortfolioAuditViewResult {
+  audit: PortfolioAuditResponse
+  source: 'live-wallet' | 'demo-empty-wallet' | 'demo-disconnected' | 'demo-manual'
+  holdingCount: number
+}
 
 export function RuglensFeaturePortfolio() {
   const router = useRouter()
   const { account, connect, disconnect } = useMobileWallet()
   const proxyUrl = useStore($proxyUrl)
-  const [judgePreviewSgt, setJudgePreviewSgt] = useState(false)
-  const [runDemoAudit, setRunDemoAudit] = useState(true)
+  const judgePreviewSgt = useStore($judgePreviewSgt)
+  const [preferSampleWallet, setPreferSampleWallet] = useState(false)
 
   const seekerQuery = useSeekerIdentity(account?.address)
   const hasSgt = Boolean(seekerQuery.data?.hasSgt) || judgePreviewSgt
   const skrDomain = seekerQuery.data?.skrDomain
 
-  const auditQuery = useQuery({
-    queryKey: ['ruglens-portfolio-audit', proxyUrl, runDemoAudit],
-    queryFn: () => fetchDemoPortfolioAudit(proxyUrl),
-    enabled: runDemoAudit,
+  const auditQuery = useQuery<PortfolioAuditViewResult>({
+    queryKey: ['ruglens-portfolio-audit', proxyUrl, account?.address || 'disconnected', preferSampleWallet],
     staleTime: 45_000,
+    retry: 1,
+    queryFn: async () => {
+      if (!account) {
+        const audit = await fetchDemoPortfolioAudit(proxyUrl)
+        return { audit, source: 'demo-disconnected', holdingCount: audit.holdings.length }
+      }
+      if (preferSampleWallet) {
+        const audit = await fetchDemoPortfolioAudit(proxyUrl)
+        return { audit, source: 'demo-manual', holdingCount: audit.holdings.length }
+      }
+
+      const { holdings } = await fetchMainnetWalletHoldings(account.address)
+      if (holdings.length > 0) {
+        const audit = await fetchPortfolioAudit(proxyUrl, holdings)
+        if (audit.holdings.length > 0) {
+          return { audit, source: 'live-wallet', holdingCount: audit.holdings.length }
+        }
+      }
+
+      const demo = await fetchDemoPortfolioAudit(proxyUrl)
+      return { audit: demo, source: 'demo-empty-wallet', holdingCount: 0 }
+    },
   })
 
   function inspectHolding(address: string) {
     $selectedScanAddress.set(address)
     router.navigate('/scan')
   }
+
+  const auditSourceBadge =
+    auditQuery.data?.source === 'live-wallet'
+      ? {
+          bg: 'bg-emerald-500/15',
+          text: 'text-emerald-700 dark:text-emerald-300',
+          label: `Live Mainnet Wallet (${auditQuery.data.holdingCount} SPL tokens)`,
+        }
+      : auditQuery.data?.source === 'demo-empty-wallet'
+        ? {
+            bg: 'bg-amber-500/15',
+            text: 'text-amber-700 dark:text-amber-300',
+            label: 'Sample Mainnet Wallet (0 SPL tokens in connected wallet)',
+          }
+        : auditQuery.data?.source === 'demo-manual'
+          ? {
+              bg: 'bg-amber-500/15',
+              text: 'text-amber-700 dark:text-amber-300',
+              label: 'Sample Mainnet Wallet (Preview Mode)',
+            }
+          : {
+              bg: 'bg-neutral-100 dark:bg-neutral-900',
+              text: 'text-neutral-600 dark:text-neutral-400',
+              label: 'Sample Mainnet Wallet · Connect MWA to audit yours',
+            }
 
   return (
     <ShellUiPage>
@@ -56,7 +114,9 @@ export function RuglensFeaturePortfolio() {
               </Text>
               {account && (
                 <Text className="text-[11px] text-neutral-500" numberOfLines={1}>
-                  {skrDomain ? `${account.address.slice(0, 10)}...${account.address.slice(-6)}` : 'No .skr primary domain found on Mainnet'}
+                  {skrDomain
+                    ? `${account.address.slice(0, 10)}...${account.address.slice(-6)}`
+                    : 'No .skr primary domain found on Mainnet'}
                 </Text>
               )}
             </View>
@@ -92,14 +152,14 @@ export function RuglensFeaturePortfolio() {
                 {seekerQuery.data?.hasSgt
                   ? `Verified on-chain SGT #${seekerQuery.data.sgtMemberNumber}`
                   : judgePreviewSgt
-                    ? 'Judge Preview Mode active (Live Whale Tape + Unlimited Alerts)'
+                    ? 'Judge Preview Mode active (adds |SGT tag to MWA Memo attestations)'
                     : 'Not detected on connected wallet'}
               </Text>
             </View>
             {!seekerQuery.data?.hasSgt && (
               <Pressable
                 className="rounded-lg bg-emerald-600 px-2.5 py-1.5"
-                onPress={() => setJudgePreviewSgt((v) => !v)}
+                onPress={() => $judgePreviewSgt.set(!judgePreviewSgt)}
               >
                 <Text className="text-[10px] font-bold text-white">
                   {judgePreviewSgt ? 'Exit Preview' : 'Judge Preview'}
@@ -112,51 +172,69 @@ export function RuglensFeaturePortfolio() {
         {/* Live Multi-Token Portfolio Rug Audit */}
         <View className="gap-3 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
           <View className="flex-row items-center justify-between">
-            <View>
+            <View className="flex-1 pr-2">
               <Text className="text-base font-bold text-neutral-950 dark:text-white">Portfolio Rug Audit</Text>
-              <Text className="text-xs text-neutral-500">Live CoinGecko batch valuation & risk ranking</Text>
+              <Text className="text-xs text-neutral-500">Live Mainnet SPL RPC + CoinGecko batch risk ranking</Text>
             </View>
-            <Pressable
-              className="rounded-lg bg-neutral-100 px-2.5 py-1.5 dark:bg-neutral-900"
-              onPress={() => {
-                setRunDemoAudit(true)
-                auditQuery.refetch()
-              }}
-            >
-              <Text className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">Refresh</Text>
-            </Pressable>
+            <View className="flex-row gap-1.5">
+              {account && (
+                <Pressable
+                  className="rounded-lg border border-neutral-200 bg-neutral-100 px-2.5 py-1.5 dark:border-neutral-800 dark:bg-neutral-900"
+                  onPress={() => setPreferSampleWallet((v) => !v)}
+                >
+                  <Text className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
+                    {preferSampleWallet ? 'My Wallet' : 'Sample'}
+                  </Text>
+                </Pressable>
+              )}
+              <Pressable
+                className="rounded-lg bg-neutral-100 px-2.5 py-1.5 dark:bg-neutral-900"
+                onPress={() => auditQuery.refetch()}
+              >
+                <Text className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">Refresh</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Explicit Source Clarity Pill (Live Wallet vs Sample Fallback) */}
+          <View className={`self-start rounded-full px-2.5 py-1 ${auditSourceBadge.bg}`}>
+            <Text className={`text-[10px] font-bold ${auditSourceBadge.text}`}>{auditSourceBadge.label}</Text>
           </View>
 
           {auditQuery.isLoading ? (
             <View className="items-center gap-2 py-6">
               <ActivityIndicator color="#10B981" size="large" />
-              <Text className="text-xs text-neutral-500">Auditing SPL holdings against CoinGecko Analyst API...</Text>
+              <Text className="text-xs text-neutral-500">
+                {account
+                  ? 'Reading Mainnet SPL holdings & scoring via CoinGecko Analyst API...'
+                  : 'Loading live CoinGecko portfolio rug audit...'}
+              </Text>
             </View>
-          ) : auditQuery.data ? (
+          ) : auditQuery.data?.audit ? (
             <>
               <View className="flex-row gap-2">
                 <View className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
                   <Text className="text-[10px] uppercase text-neutral-500">Wallet Safety</Text>
                   <Text className="mt-0.5 text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
-                    {auditQuery.data.walletSafetyScore}/100
+                    {auditQuery.data.audit.walletSafetyScore}/100
                   </Text>
                 </View>
                 <View className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
                   <Text className="text-[10px] uppercase text-neutral-500">Total Value</Text>
                   <Text className="mt-0.5 text-xl font-extrabold text-neutral-950 dark:text-white">
-                    {formatUsdCompact(auditQuery.data.totalValueUsd)}
+                    {formatUsdCompact(auditQuery.data.audit.totalValueUsd)}
                   </Text>
                 </View>
                 <View className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
                   <Text className="text-[10px] uppercase text-neutral-500">At Risk</Text>
                   <Text className="mt-0.5 text-xl font-extrabold text-amber-600 dark:text-amber-400">
-                    {formatUsdCompact(auditQuery.data.valueAtRiskUsd)}
+                    {formatUsdCompact(auditQuery.data.audit.valueAtRiskUsd)}
                   </Text>
                 </View>
               </View>
 
               <View className="gap-2">
-                {auditQuery.data.holdings.map((h: PortfolioHolding) => {
+                {auditQuery.data.audit.holdings.map((h: PortfolioHolding) => {
                   const color =
                     h.rating === 'SAFE'
                       ? 'text-emerald-600 dark:text-emerald-400'
@@ -186,7 +264,7 @@ export function RuglensFeaturePortfolio() {
                 })}
               </View>
 
-              <Text className="text-center text-[11px] text-neutral-500">{auditQuery.data.attribution}</Text>
+              <Text className="text-center text-[11px] text-neutral-500">{auditQuery.data.audit.attribution}</Text>
             </>
           ) : null}
         </View>

@@ -29,6 +29,7 @@ function loadWatchlist(): WatchlistEntry[] {
 export const $watchlist = atom<WatchlistEntry[]>(loadWatchlist())
 export const $proxyUrl = atom<string>(storage.getString(PROXY_URL_KEY) || DEFAULT_PROXY_URL)
 export const $selectedScanAddress = atom<string>('JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN')
+export const $judgePreviewSgt = atom<boolean>(false)
 
 export function setProxyUrl(url: string) {
   const clean = url.trim() || DEFAULT_PROXY_URL

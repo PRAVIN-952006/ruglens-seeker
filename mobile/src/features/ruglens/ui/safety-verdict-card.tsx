@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Linking, Pressable, Text, Vibration, View } from 'react-native'
+import { useStore } from '@nanostores/react'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { useWalletSignAndSendTransaction } from '@/features/wallet/data-access/use-wallet-sign-and-send-transaction'
 import { useSeekerIdentity } from '@/features/ruglens/data-access/use-seeker-identity'
 import { formatUsdCompact, type TokenScanResponse } from '@/features/ruglens/data-access/ruglens-api'
+import { $judgePreviewSgt } from '@/features/ruglens/data-access/watchlist-store'
 import { SparklineChart } from '@/features/ruglens/ui/sparkline-chart'
 import { LiveWhaleTape } from '@/features/ruglens/ui/live-whale-tape'
 
@@ -19,10 +21,17 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
   const { account, connect, getTransactionSigner } = useMobileWallet()
   const { client, cluster } = useAppCluster()
   const seeker = useSeekerIdentity(account?.address)
-  const [attestStatus, setAttestStatus] = useState<string | null>(null)
+  const judgePreviewSgt = useStore($judgePreviewSgt)
+  const [attestSig, setAttestSig] = useState<string | null>(null)
   const [attestError, setAttestError] = useState<string | null>(null)
 
   const { verdict, token, primaryPool } = data
+  const hasSgt = Boolean(seeker.data?.hasSgt) || judgePreviewSgt
+
+  useEffect(() => {
+    setAttestSig(null)
+    setAttestError(null)
+  }, [data.address])
 
   useEffect(() => {
     if (verdict.rating === 'HIGH_RISK') {
@@ -42,24 +51,27 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         : { bg: 'bg-red-500/15', text: 'text-red-600 dark:text-red-400', label: 'HIGH RUG RISK' }
 
   const memoMutation = useWalletSignAndSendTransaction({
-    account: account!,
+    account,
     client,
     getTransactionSigner,
   })
 
+  const clusterLabel = String(cluster.id || 'devnet').replace('solana:', '')
+  const explorerClusterParam = clusterLabel === 'mainnet' || clusterLabel === 'mainnet-beta' ? '' : `?cluster=${clusterLabel}`
+
   async function handleOnChainAttest() {
     setAttestError(null)
-    setAttestStatus(null)
+    setAttestSig(null)
     try {
       if (!account) {
         await connect()
         return
       }
       const auditor = seeker.data?.skrDomain || account.address.slice(0, 8)
-      const sgtTag = seeker.data?.hasSgt ? '|SGT' : ''
+      const sgtTag = hasSgt ? '|SGT' : ''
       const memo = `RugLens|v1|auditor:${auditor}${sgtTag}|${token.symbol}|${verdict.score}/100|${verdict.rating}|${data.address.slice(0, 12)}`
       const sig = await memoMutation.mutateAsync(memo)
-      setAttestStatus(`On-chain Memo recorded: ${String(sig).slice(0, 18)}...`)
+      setAttestSig(String(sig))
     } catch (e) {
       setAttestError(e instanceof Error ? e.message : 'Wallet signing cancelled')
     }
@@ -73,8 +85,6 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
     Linking.openURL(swapUrl).catch(() => {})
   }
 
-  const clusterLabel = String(cluster.id || 'devnet').replace('solana:', '')
-
   return (
     <View className="gap-4 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
       {/* Mainnet Data / Signing Cluster Clarity Pill */}
@@ -82,11 +92,18 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         <Text className="rounded-full bg-neutral-100 px-2.5 py-1 text-[10px] font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
           Data: Solana Mainnet · Signing: {clusterLabel}
         </Text>
-        {seeker.data?.skrDomain && (
-          <Text className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-            {seeker.data.skrDomain}
-          </Text>
-        )}
+        <View className="flex-row items-center gap-1.5">
+          {hasSgt && (
+            <Text className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+              SGT
+            </Text>
+          )}
+          {seeker.data?.skrDomain && (
+            <Text className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+              {seeker.data.skrDomain}
+            </Text>
+          )}
+        </View>
       </View>
 
       {/* Token Header + Score */}
@@ -156,9 +173,13 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         ))}
       </View>
 
-      {/* Live Whale Trade Tape */}
+      {/* Live Whale Trade Tape (seeded from scan response to eliminate extra request) */}
       {primaryPool?.address && (
-        <LiveWhaleTape isHighRisk={verdict.rating === 'HIGH_RISK'} poolAddress={primaryPool.address} />
+        <LiveWhaleTape
+          initialTrades={data.liveTape}
+          isHighRisk={verdict.rating === 'HIGH_RISK'}
+          poolAddress={primaryPool.address}
+        />
       )}
 
       {/* Primary Pool Info */}
@@ -204,13 +225,33 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         </Text>
       </Pressable>
 
-      {attestStatus && <Text className="text-xs font-medium text-emerald-600 dark:text-emerald-400">{attestStatus}</Text>}
+      {attestSig && (
+        <Pressable
+          className="flex-row items-center justify-between rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5"
+          onPress={() =>
+            Linking.openURL(`https://explorer.solana.com/tx/${attestSig}${explorerClusterParam}`).catch(() => {})
+          }
+        >
+          <View className="flex-1 pr-2">
+            <Text className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+              On-Chain Memo Attested{hasSgt ? ' (SGT Verified)' : ''}
+            </Text>
+            <Text className="text-[11px] text-neutral-600 dark:text-neutral-400" numberOfLines={1}>
+              Tx: {attestSig.slice(0, 22)}...
+            </Text>
+          </View>
+          <View className="flex-row items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5">
+            <Text className="text-[11px] font-bold text-white">Explorer</Text>
+            <Ionicons color="#FFFFFF" name="open-outline" size={12} />
+          </View>
+        </Pressable>
+      )}
       {attestError && <Text className="text-xs font-medium text-red-600 dark:text-red-400">{attestError}</Text>}
 
       {/* Required CoinGecko API Attribution */}
       <View className="flex-row items-center justify-between border-t border-neutral-200 pt-2.5 dark:border-neutral-800">
         <Text className="text-[11px] font-medium text-neutral-500">{data.attribution}</Text>
-        <Text className="text-[11px] text-neutral-400">RugLens v1.0.0</Text>
+        <Text className="text-[11px] text-neutral-400">RugLens v1.1.0</Text>
       </View>
     </View>
   )

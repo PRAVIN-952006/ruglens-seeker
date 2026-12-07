@@ -5,7 +5,7 @@ import { useMutation } from '@tanstack/react-query'
 import { executeWalletSignAndSendTransaction } from '@/features/wallet/util/execute-wallet-sign-and-send-transaction'
 
 export interface UseWalletSignAndSendTransactionProps {
-  account: Account
+  account?: Account
   client: SolanaClient
   getTransactionSigner: (address: Address, minContextSlot: bigint) => TransactionSendingSigner
 }
@@ -16,6 +16,11 @@ export function useWalletSignAndSendTransaction({
   getTransactionSigner,
 }: UseWalletSignAndSendTransactionProps) {
   return useMutation({
-    mutationFn: (text: string) => executeWalletSignAndSendTransaction({ account, client, getTransactionSigner, text }),
+    mutationFn: (text: string) => {
+      if (!account) {
+        throw new Error('Connect a Solana Mobile wallet first.')
+      }
+      return executeWalletSignAndSendTransaction({ account, client, getTransactionSigner, text })
+    },
   })
 }

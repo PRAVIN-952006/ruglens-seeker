@@ -1,0 +1,46 @@
+publisher:
+  name: RugLens
+  website: https://github.com/PRAVIN-952006/ruglens-seeker
+  email: pravin09052006@gmail.com
+app:
+  name: RugLens
+  address: "" # Populated by `dapp-store create app`
+  android_package: com.ruglens.seeker
+  urls:
+    license_url: https://github.com/PRAVIN-952006/ruglens-seeker/blob/main/mobile/LICENSE
+    copyright_url: https://github.com/PRAVIN-952006/ruglens-seeker
+    privacy_policy_url: https://github.com/PRAVIN-952006/ruglens-seeker/blob/main/PRIVACY.md
+    website: https://github.com/PRAVIN-952006/ruglens-seeker
+  media:
+    - purpose: icon
+      uri: ./assets/icon-512.png
+release:
+  address: "" # Populated by `dapp-store create release`
+  media:
+    - purpose: icon
+      uri: ./assets/icon-512.png
+    - purpose: banner
+      uri: ./assets/banner-1200x600.png
+    - purpose: screenshot
+      uri: ./assets/screenshot-1-scan.png
+    - purpose: screenshot
+      uri: ./assets/screenshot-2-radar.png
+    - purpose: screenshot
+      uri: ./assets/screenshot-3-portfolio.png
+    - purpose: screenshot
+      uri: ./assets/screenshot-4-alerts.png
+  files:
+    - purpose: install
+      uri: ./ruglens-v1.1.0-release.apk
+  catalog:
+    en-US:
+      name: RugLens
+      short_description: Pre-swap Solana token rug scanner powered by CoinGecko API.
+      long_description: >
+        Scan any of 51M+ Solana tokens before you swap. RugLens combines CoinGecko
+        Analyst on-chain pools, holder concentration, OHLCV, and live whale trades
+        with native Seeker haptics, Camera QR scanning, MWA on-chain attestations,
+        .skr identity, Seeker Genesis Token (SGT) verification, and live SPL
+        portfolio rug audits.
+      new_in_version: v1.1.0 release with native Camera QR scan, clipboard URL extraction, live Mainnet SPL portfolio audit, Android Guardian push alerts, and clickable Solana Explorer attestations.
+      saga_features: Native MWA signing, .skr domain resolution, SGT verification, Camera QR scan, haptic risk alerts, Android Guardian notifications.
