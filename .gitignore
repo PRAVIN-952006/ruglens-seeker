@@ -1,0 +1,17 @@
+# Secrets — NEVER commit API keys (disqualifying in Long Tail Hackathon)
+.env
+.env.local
+.env.*.local
+backend/.env
+mobile/.env
+
+# Dependencies & build outputs
+node_modules/
+.expo/
+dist/
+build/
+*.apk
+*.aab
+*.jks
+*.keystore
+.DS_Store

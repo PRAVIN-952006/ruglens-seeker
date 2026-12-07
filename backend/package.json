@@ -1,0 +1,14 @@
+{
+  "name": "ruglens-coingecko-proxy",
+  "version": "1.0.0",
+  "description": "Secure server-side CoinGecko Analyst API proxy for RugLens Seeker Mobile App (keeps API key out of APK)",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

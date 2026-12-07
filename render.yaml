@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: ruglens-coingecko-proxy
+    runtime: node
+    rootDir: backend
+    buildCommand: ""
+    startCommand: node server.js
+    envVars:
+      - key: COINGECKO_API_KEY
+        sync: false
+      - key: CACHE_TTL_MS
+        value: "30000"
