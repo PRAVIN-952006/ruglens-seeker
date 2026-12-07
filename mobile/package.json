@@ -15,21 +15,20 @@
     "start": "expo start",
     "web": "expo start --web"
   },
-  "displayName": "Mobile example",
-  "description": "A Solana mobile app template with Expo, React Native, Solana Kit, Mobile Wallet Adapter actions, and Uniwind.",
+  "displayName": "RugLens",
+  "description": "RugLens — Native Solana Mobile token security companion powered by CoinGecko Analyst API.",
   "usecase": "Mobile",
   "keywords": [
     "expo",
     "mobile-wallet-adapter",
     "react-native",
     "solana-kit",
-    "tailwind",
-    "uniwind",
-    "wallet",
-    "wallet-ui"
+    "coingecko",
+    "seeker",
+    "security"
   ],
   "main": "./index.js",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "dependencies": {
     "@expo/metro-runtime": "~58.0.15",
     "@expo/vector-icons": "^15.0.2",

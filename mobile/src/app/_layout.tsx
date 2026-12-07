@@ -56,29 +56,22 @@ function AppTabs() {
         name="(wallet)"
         options={{
           tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'wallet' : 'wallet-outline'} size={size} />
+            <Ionicons color={color as string} name={focused ? 'pie-chart' : 'pie-chart-outline'} size={size} />
           ),
-          title: 'Wallet',
+          title: 'Portfolio',
         }}
       />
       <Tabs.Screen
-        name="tools"
+        name="alerts"
         options={{
           tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'construct' : 'construct-outline'} size={size} />
+            <Ionicons color={color as string} name={focused ? 'notifications' : 'notifications-outline'} size={size} />
           ),
-          title: 'MWA',
+          title: 'Alerts',
         }}
       />
-      <Tabs.Screen
-        name="settings"
-        options={{
-          tabBarIcon: ({ color, focused, size }) => (
-            <Ionicons color={color as string} name={focused ? 'settings' : 'settings-outline'} size={size} />
-          ),
-          title: 'Settings',
-        }}
-      />
+      <Tabs.Screen name="tools" options={{ href: null }} />
+      <Tabs.Screen name="settings" options={{ href: null }} />
     </Tabs>
   )
 }

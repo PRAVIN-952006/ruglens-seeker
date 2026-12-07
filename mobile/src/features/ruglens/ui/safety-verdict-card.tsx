@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Pressable, Text, Vibration, View } from 'react-native'
+import { Linking, Pressable, Text, Vibration, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { useWalletSignAndSendTransaction } from '@/features/wallet/data-access/use-wallet-sign-and-send-transaction'
+import { useSeekerIdentity } from '@/features/ruglens/data-access/use-seeker-identity'
 import { formatUsdCompact, type TokenScanResponse } from '@/features/ruglens/data-access/ruglens-api'
 import { SparklineChart } from '@/features/ruglens/ui/sparkline-chart'
+import { LiveWhaleTape } from '@/features/ruglens/ui/live-whale-tape'
 
 interface SafetyVerdictCardProps {
   data: TokenScanResponse
@@ -15,13 +17,13 @@ interface SafetyVerdictCardProps {
 
 export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdictCardProps) {
   const { account, connect, getTransactionSigner } = useMobileWallet()
-  const { client } = useAppCluster()
+  const { client, cluster } = useAppCluster()
+  const seeker = useSeekerIdentity(account?.address)
   const [attestStatus, setAttestStatus] = useState<string | null>(null)
   const [attestError, setAttestError] = useState<string | null>(null)
 
   const { verdict, token, primaryPool } = data
 
-  // Native Android haptic feedback tuned to token risk level
   useEffect(() => {
     if (verdict.rating === 'HIGH_RISK') {
       Vibration.vibrate([0, 90, 70, 90, 70, 120])
@@ -53,7 +55,9 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         await connect()
         return
       }
-      const memo = `RugLens|v1|${token.symbol}|${verdict.score}/100|${verdict.rating}|${data.address.slice(0, 12)}`
+      const auditor = seeker.data?.skrDomain || account.address.slice(0, 8)
+      const sgtTag = seeker.data?.hasSgt ? '|SGT' : ''
+      const memo = `RugLens|v1|auditor:${auditor}${sgtTag}|${token.symbol}|${verdict.score}/100|${verdict.rating}|${data.address.slice(0, 12)}`
       const sig = await memoMutation.mutateAsync(memo)
       setAttestStatus(`On-chain Memo recorded: ${String(sig).slice(0, 18)}...`)
     } catch (e) {
@@ -61,8 +65,30 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
     }
   }
 
+  function handleJupiterAction() {
+    const swapUrl =
+      verdict.rating === 'HIGH_RISK'
+        ? `https://jup.ag/swap/${data.address}-USDC`
+        : `https://jup.ag/swap/SOL-${data.address}`
+    Linking.openURL(swapUrl).catch(() => {})
+  }
+
+  const clusterLabel = String(cluster.id || 'devnet').replace('solana:', '')
+
   return (
     <View className="gap-4 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+      {/* Mainnet Data / Signing Cluster Clarity Pill */}
+      <View className="flex-row items-center justify-between">
+        <Text className="rounded-full bg-neutral-100 px-2.5 py-1 text-[10px] font-semibold text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
+          Data: Solana Mainnet · Signing: {clusterLabel}
+        </Text>
+        {seeker.data?.skrDomain && (
+          <Text className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+            {seeker.data.skrDomain}
+          </Text>
+        )}
+      </View>
+
       {/* Token Header + Score */}
       <View className="flex-row items-center justify-between">
         <View className="flex-1 pr-3">
@@ -130,6 +156,11 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         ))}
       </View>
 
+      {/* Live Whale Trade Tape */}
+      {primaryPool?.address && (
+        <LiveWhaleTape isHighRisk={verdict.rating === 'HIGH_RISK'} poolAddress={primaryPool.address} />
+      )}
+
       {/* Primary Pool Info */}
       {primaryPool && (
         <Text className="text-xs text-neutral-500">
@@ -137,7 +168,7 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         </Text>
       )}
 
-      {/* Action Buttons: Save Alert + On-Chain MWA Attestation */}
+      {/* Action Buttons: Watch Alert + MWA Attestation + Jupiter Swap/Exit */}
       <View className="flex-row gap-2">
         <Pressable
           className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-neutral-100 py-3 dark:border-neutral-700 dark:bg-neutral-900"
@@ -161,13 +192,25 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         </Pressable>
       </View>
 
+      <Pressable
+        className={`flex-row items-center justify-center gap-1.5 rounded-xl py-3 ${
+          verdict.rating === 'HIGH_RISK' ? 'bg-red-600' : 'bg-blue-600'
+        }`}
+        onPress={handleJupiterAction}
+      >
+        <Ionicons color="#FFFFFF" name={verdict.rating === 'HIGH_RISK' ? 'exit-outline' : 'swap-horizontal'} size={16} />
+        <Text className="text-sm font-bold text-white">
+          {verdict.rating === 'HIGH_RISK' ? 'Emergency Exit via Jupiter' : 'Safe Swap via Jupiter'}
+        </Text>
+      </Pressable>
+
       {attestStatus && <Text className="text-xs font-medium text-emerald-600 dark:text-emerald-400">{attestStatus}</Text>}
       {attestError && <Text className="text-xs font-medium text-red-600 dark:text-red-400">{attestError}</Text>}
 
       {/* Required CoinGecko API Attribution */}
       <View className="flex-row items-center justify-between border-t border-neutral-200 pt-2.5 dark:border-neutral-800">
         <Text className="text-[11px] font-medium text-neutral-500">{data.attribution}</Text>
-        <Text className="text-[11px] text-neutral-400">Solana Mainnet Onchain</Text>
+        <Text className="text-[11px] text-neutral-400">RugLens v1.0.0</Text>
       </View>
     </View>
   )

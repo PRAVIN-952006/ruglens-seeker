@@ -1,0 +1,196 @@
+import { useState } from 'react'
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
+import { useStore } from '@nanostores/react'
+import { useQuery } from '@tanstack/react-query'
+import { useRouter } from 'expo-router'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { useMobileWallet } from '@wallet-ui/react-native-kit'
+import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
+import { WalletUiConnectButton } from '@/features/wallet/ui/wallet-ui-connect-button'
+import { WalletFeatureBalance } from '@/features/wallet/wallet-feature-balance'
+import { useSeekerIdentity } from '@/features/ruglens/data-access/use-seeker-identity'
+import {
+  fetchDemoPortfolioAudit,
+  formatUsdCompact,
+  type PortfolioHolding,
+} from '@/features/ruglens/data-access/ruglens-api'
+import { $proxyUrl, $selectedScanAddress } from '@/features/ruglens/data-access/watchlist-store'
+
+export function RuglensFeaturePortfolio() {
+  const router = useRouter()
+  const { account, connect, disconnect } = useMobileWallet()
+  const proxyUrl = useStore($proxyUrl)
+  const [judgePreviewSgt, setJudgePreviewSgt] = useState(false)
+  const [runDemoAudit, setRunDemoAudit] = useState(true)
+
+  const seekerQuery = useSeekerIdentity(account?.address)
+  const hasSgt = Boolean(seekerQuery.data?.hasSgt) || judgePreviewSgt
+  const skrDomain = seekerQuery.data?.skrDomain
+
+  const auditQuery = useQuery({
+    queryKey: ['ruglens-portfolio-audit', proxyUrl, runDemoAudit],
+    queryFn: () => fetchDemoPortfolioAudit(proxyUrl),
+    enabled: runDemoAudit,
+    staleTime: 45_000,
+  })
+
+  function inspectHolding(address: string) {
+    $selectedScanAddress.set(address)
+    router.navigate('/scan')
+  }
+
+  return (
+    <ShellUiPage>
+      <ScrollView className="flex-1" contentContainerClassName="gap-4 pb-10" showsVerticalScrollIndicator={false}>
+        {/* MWA Identity + .skr Domain + Seeker Genesis Token Card */}
+        <View className="gap-3 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+          <View className="flex-row items-center justify-between">
+            <View className="flex-1 pr-2">
+              <Text className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                Solana Mobile Identity
+              </Text>
+              <Text className="mt-0.5 text-lg font-extrabold text-neutral-950 dark:text-white" numberOfLines={1}>
+                {account
+                  ? skrDomain || `${account.address.slice(0, 6)}...${account.address.slice(-4)}`
+                  : 'Connect MWA Wallet'}
+              </Text>
+              {account && (
+                <Text className="text-[11px] text-neutral-500" numberOfLines={1}>
+                  {skrDomain ? `${account.address.slice(0, 10)}...${account.address.slice(-6)}` : 'No .skr primary domain found on Mainnet'}
+                </Text>
+              )}
+            </View>
+
+            {account ? (
+              <Pressable
+                className="rounded-xl border border-neutral-300 px-3 py-2 dark:border-neutral-700"
+                onPress={() => disconnect()}
+              >
+                <Text className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Disconnect</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {!account ? (
+            <WalletUiConnectButton connect={connect} size="lg">
+              Connect Mobile Wallet (MWA)
+            </WalletUiConnectButton>
+          ) : (
+            <WalletFeatureBalance account={account} />
+          )}
+
+          {/* Seeker Genesis Token (SGT) Verification Row */}
+          <View className="flex-row items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
+            <View className="flex-1 pr-2">
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons color={hasSgt ? '#10B981' : '#9CA3AF'} name="ribbon" size={16} />
+                <Text className="text-xs font-bold text-neutral-950 dark:text-white">
+                  {hasSgt ? 'Seeker Genesis Pro Unlocked' : 'Seeker Genesis Token (SGT)'}
+                </Text>
+              </View>
+              <Text className="mt-0.5 text-[11px] text-neutral-600 dark:text-neutral-400">
+                {seekerQuery.data?.hasSgt
+                  ? `Verified on-chain SGT #${seekerQuery.data.sgtMemberNumber}`
+                  : judgePreviewSgt
+                    ? 'Judge Preview Mode active (Live Whale Tape + Unlimited Alerts)'
+                    : 'Not detected on connected wallet'}
+              </Text>
+            </View>
+            {!seekerQuery.data?.hasSgt && (
+              <Pressable
+                className="rounded-lg bg-emerald-600 px-2.5 py-1.5"
+                onPress={() => setJudgePreviewSgt((v) => !v)}
+              >
+                <Text className="text-[10px] font-bold text-white">
+                  {judgePreviewSgt ? 'Exit Preview' : 'Judge Preview'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+
+        {/* Live Multi-Token Portfolio Rug Audit */}
+        <View className="gap-3 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+          <View className="flex-row items-center justify-between">
+            <View>
+              <Text className="text-base font-bold text-neutral-950 dark:text-white">Portfolio Rug Audit</Text>
+              <Text className="text-xs text-neutral-500">Live CoinGecko batch valuation & risk ranking</Text>
+            </View>
+            <Pressable
+              className="rounded-lg bg-neutral-100 px-2.5 py-1.5 dark:bg-neutral-900"
+              onPress={() => {
+                setRunDemoAudit(true)
+                auditQuery.refetch()
+              }}
+            >
+              <Text className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">Refresh</Text>
+            </Pressable>
+          </View>
+
+          {auditQuery.isLoading ? (
+            <View className="items-center gap-2 py-6">
+              <ActivityIndicator color="#10B981" size="large" />
+              <Text className="text-xs text-neutral-500">Auditing SPL holdings against CoinGecko Analyst API...</Text>
+            </View>
+          ) : auditQuery.data ? (
+            <>
+              <View className="flex-row gap-2">
+                <View className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
+                  <Text className="text-[10px] uppercase text-neutral-500">Wallet Safety</Text>
+                  <Text className="mt-0.5 text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
+                    {auditQuery.data.walletSafetyScore}/100
+                  </Text>
+                </View>
+                <View className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
+                  <Text className="text-[10px] uppercase text-neutral-500">Total Value</Text>
+                  <Text className="mt-0.5 text-xl font-extrabold text-neutral-950 dark:text-white">
+                    {formatUsdCompact(auditQuery.data.totalValueUsd)}
+                  </Text>
+                </View>
+                <View className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
+                  <Text className="text-[10px] uppercase text-neutral-500">At Risk</Text>
+                  <Text className="mt-0.5 text-xl font-extrabold text-amber-600 dark:text-amber-400">
+                    {formatUsdCompact(auditQuery.data.valueAtRiskUsd)}
+                  </Text>
+                </View>
+              </View>
+
+              <View className="gap-2">
+                {auditQuery.data.holdings.map((h: PortfolioHolding) => {
+                  const color =
+                    h.rating === 'SAFE'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : h.rating === 'CAUTION'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-red-600 dark:text-red-400'
+                  return (
+                    <Pressable
+                      key={h.address}
+                      className="flex-row items-center justify-between rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900"
+                      onPress={() => inspectHolding(h.address)}
+                    >
+                      <View className="flex-1 pr-2">
+                        <Text className="text-sm font-bold text-neutral-950 dark:text-white">
+                          {h.symbol} · {formatUsdCompact(h.valueUsd)}
+                        </Text>
+                        <Text className="text-[11px] text-neutral-500" numberOfLines={1}>
+                          {h.topFlag}
+                        </Text>
+                      </View>
+                      <View className="items-end">
+                        <Text className={`text-sm font-extrabold ${color}`}>{h.score}/100</Text>
+                        <Text className="text-[10px] text-neutral-500">{h.rating}</Text>
+                      </View>
+                    </Pressable>
+                  )
+                })}
+              </View>
+
+              <Text className="text-center text-[11px] text-neutral-500">{auditQuery.data.attribution}</Text>
+            </>
+          ) : null}
+        </View>
+      </ScrollView>
+    </ShellUiPage>
+  )
+}

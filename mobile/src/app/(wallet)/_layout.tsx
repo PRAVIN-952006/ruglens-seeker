@@ -21,12 +21,12 @@ export default function WalletLayout() {
           headerTitle: () => (
             <ShellUiHeaderTitle
               foregroundColor={foregroundColor}
-              icon="wallet-outline"
+              icon="pie-chart-outline"
               tintColor={tintColor}
-              title="Wallet"
+              title="Portfolio Audit"
             />
           ),
-          title: 'Wallet',
+          title: 'Portfolio',
         }}
       />
       <Stack.Screen

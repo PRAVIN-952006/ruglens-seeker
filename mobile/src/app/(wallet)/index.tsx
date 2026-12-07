@@ -1,5 +1,5 @@
-import { WalletFeatureEntry } from '@/features/wallet/wallet-feature-entry'
+import { RuglensFeaturePortfolio } from '@/features/ruglens/ruglens-feature-portfolio'
 
-export default function Wallet() {
-  return <WalletFeatureEntry />
+export default function PortfolioScreen() {
+  return <RuglensFeaturePortfolio />
 }

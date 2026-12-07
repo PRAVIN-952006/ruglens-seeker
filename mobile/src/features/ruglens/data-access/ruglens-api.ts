@@ -78,20 +78,73 @@ export function extractSolanaAddress(raw: string): string | null {
   return match ? match[0] : null
 }
 
+export interface LiveTrade {
+  txHash: string
+  kind: 'buy' | 'sell'
+  volumeUsd: number
+  priceUsd: number
+  timestamp: string | null
+  isWhale: boolean
+}
+
+export interface LiveTapeResponse {
+  cached: boolean
+  poolAddress: string
+  trades: LiveTrade[]
+  attribution: string
+}
+
+export interface PortfolioHolding {
+  address: string
+  symbol: string
+  name: string
+  balance: number
+  priceUsd: number
+  change24h: number
+  valueUsd: number
+  score: number
+  rating: 'SAFE' | 'CAUTION' | 'HIGH_RISK'
+  topFlag: string
+}
+
+export interface PortfolioAuditResponse {
+  isDemo: boolean
+  walletSafetyScore: number
+  totalValueUsd: number
+  valueAtRiskUsd: number
+  holdings: PortfolioHolding[]
+  attribution: string
+}
+
 async function fetchBackendJson<T>(baseUrl: string, endpoint: string): Promise<T> {
   const cleanBase = baseUrl.replace(/\/+$/, '')
-  const res = await fetch(`${cleanBase}${endpoint}`, {
-    headers: { accept: 'application/json' },
-  })
-  const json = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    throw new Error((json as { error?: string }).error || `Backend error (${res.status})`)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15_000)
+  try {
+    const res = await fetch(`${cleanBase}${endpoint}`, {
+      headers: { accept: 'application/json' },
+      signal: controller.signal,
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error((json as { error?: string }).error || `Backend error (${res.status})`)
+    }
+    return json as T
+  } finally {
+    clearTimeout(timer)
   }
-  return json as T
 }
 
 export function scanSolanaToken(baseUrl: string, address: string): Promise<TokenScanResponse> {
   return fetchBackendJson<TokenScanResponse>(baseUrl, `/api/solana/scan/${address}`)
+}
+
+export function fetchLiveTape(baseUrl: string, poolAddress: string): Promise<LiveTapeResponse> {
+  return fetchBackendJson<LiveTapeResponse>(baseUrl, `/api/solana/live-tape/${poolAddress}`)
+}
+
+export function fetchDemoPortfolioAudit(baseUrl: string): Promise<PortfolioAuditResponse> {
+  return fetchBackendJson<PortfolioAuditResponse>(baseUrl, '/api/solana/demo-portfolio')
 }
 
 export function fetchTrendingPools(baseUrl: string): Promise<RadarResponse> {
