@@ -12,7 +12,11 @@
       ],
       "package": "com.ruglens.seeker",
       "versionCode": 2,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "experiments": {
       "reactCompiler": true,
@@ -68,7 +72,7 @@
         }
       },
       "eas": {
-        "projectId": "96609061-68ff-4799-871f-0f6291086b02"
+        "projectId": "c7542fbc-efdb-4c4f-b957-2e4d753ca4f9"
       }
     }
   }
