@@ -1,5 +1,3 @@
-import WebSocket from "ws";
-
 const CG_WS_URL = "wss://stream.coingecko.com/v1";
 
 let cgWs = null;
@@ -8,6 +6,7 @@ let wsLastMessageAt = 0;
 let wsReconnectDelay = 2_000;
 let wsReconnectTimer = null;
 let activeApiKey = "";
+let wsRuntime = "none";
 
 const wsSubscribedPools = new Set();
 const wsTradesByPool = new Map();
@@ -19,8 +18,23 @@ function isValidSolanaAddr(addr) {
   return typeof addr === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr);
 }
 
+async function resolveWebSocketCtor() {
+  if (typeof globalThis.WebSocket === "function") {
+    wsRuntime = "native-node-ws";
+    return globalThis.WebSocket;
+  }
+  try {
+    const mod = await import("ws");
+    wsRuntime = "ws-package";
+    return mod.default || mod.WebSocket || null;
+  } catch {
+    wsRuntime = "unavailable";
+    return null;
+  }
+}
+
 function sendWsJson(obj) {
-  if (cgWs && cgWs.readyState === WebSocket.OPEN) {
+  if (cgWs && cgWs.readyState === 1) {
     try {
       cgWs.send(JSON.stringify(obj));
     } catch {}
@@ -70,6 +84,7 @@ export function getWsNewTokens() {
 export function getWsStatus() {
   return {
     wsConnected,
+    wsRuntime,
     wsSubscribedPools: wsSubscribedPools.size,
     wsLastMessageAt: wsLastMessageAt || null,
   };
@@ -122,23 +137,29 @@ function scheduleWsReconnect() {
   wsReconnectTimer = setTimeout(() => {
     wsReconnectTimer = null;
     wsReconnectDelay = Math.min(wsReconnectDelay * 1.5, 30_000);
-    initCoinGeckoWebSocket(activeApiKey);
+    void initCoinGeckoWebSocket(activeApiKey);
   }, wsReconnectDelay);
 }
 
-export function initCoinGeckoWebSocket(apiKey) {
+export async function initCoinGeckoWebSocket(apiKey) {
   activeApiKey = apiKey || "";
   if (!activeApiKey) return;
-  if (cgWs && (cgWs.readyState === WebSocket.OPEN || cgWs.readyState === WebSocket.CONNECTING)) return;
+  if (cgWs && (cgWs.readyState === 0 || cgWs.readyState === 1)) return;
+
+  const WS = await resolveWebSocketCtor();
+  if (!WS) {
+    console.warn("[RugLens WS v1.2.0] WebSocket runtime unavailable; using REST fallback");
+    return;
+  }
 
   try {
     const queryParam = "x_cg_pro_api_key";
-    cgWs = new WebSocket(`${CG_WS_URL}?${queryParam}=${encodeURIComponent(activeApiKey)}`);
+    cgWs = new WS(`${CG_WS_URL}?${queryParam}=${encodeURIComponent(activeApiKey)}`);
 
-    cgWs.on("open", () => {
+    cgWs.addEventListener("open", () => {
       wsConnected = true;
       wsReconnectDelay = 2_000;
-      console.log("[RugLens WS v1.2.0] Connected to CoinGecko Analyst WebSocket");
+      console.log(`[RugLens WS v1.2.0] Connected to CoinGecko Analyst WebSocket (${wsRuntime})`);
 
       sendWsJson({
         command: "subscribe",
@@ -163,11 +184,12 @@ export function initCoinGeckoWebSocket(apiKey) {
       }, 1_000);
     });
 
-    cgWs.on("message", (raw) => {
+    cgWs.addEventListener("message", (event) => {
       wsLastMessageAt = Date.now();
       let msg;
       try {
-        msg = JSON.parse(raw.toString());
+        const raw = typeof event.data === "string" ? event.data : String(event.data || "");
+        msg = JSON.parse(raw);
       } catch {
         return;
       }
@@ -215,12 +237,12 @@ export function initCoinGeckoWebSocket(apiKey) {
       }
     });
 
-    cgWs.on("close", () => {
+    cgWs.addEventListener("close", () => {
       wsConnected = false;
       scheduleWsReconnect();
     });
 
-    cgWs.on("error", () => {
+    cgWs.addEventListener("error", () => {
       wsConnected = false;
     });
   } catch {
