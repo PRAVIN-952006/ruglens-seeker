@@ -3,10 +3,12 @@ services:
     name: ruglens-coingecko-proxy
     runtime: node
     rootDir: backend
-    buildCommand: ""
+    buildCommand: npm install --omit=dev
     startCommand: node server.js
     envVars:
       - key: COINGECKO_API_KEY
         sync: false
       - key: CACHE_TTL_MS
         value: "30000"
+      - key: SOLANA_MAINNET_RPC_URL
+        sync: false

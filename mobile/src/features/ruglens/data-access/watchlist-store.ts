@@ -10,6 +10,7 @@ export interface WatchlistEntry {
   lastRating: 'SAFE' | 'CAUTION' | 'HIGH_RISK'
   lastPriceUsd: number
   alertPriceDropPct: number
+  alertScoreDropPts?: number
   savedAt: number
 }
 
@@ -38,8 +39,30 @@ export function setProxyUrl(url: string) {
 }
 
 export function upsertWatchlist(entry: WatchlistEntry) {
+  const normalized: WatchlistEntry = {
+    ...entry,
+    alertPriceDropPct: entry.alertPriceDropPct || 10,
+    alertScoreDropPts: entry.alertScoreDropPts ?? 15,
+  }
   const current = $watchlist.get().filter((x) => x.address !== entry.address)
-  const next = [entry, ...current].slice(0, 30)
+  const next = [normalized, ...current].slice(0, 30)
+  storage.set(WATCHLIST_KEY, JSON.stringify(next))
+  $watchlist.set(next)
+}
+
+export function updateWatchlistThresholds(
+  address: string,
+  thresholds: { alertPriceDropPct?: number; alertScoreDropPts?: number }
+) {
+  const next = $watchlist.get().map((item) =>
+    item.address === address
+      ? {
+          ...item,
+          alertPriceDropPct: thresholds.alertPriceDropPct ?? item.alertPriceDropPct ?? 10,
+          alertScoreDropPts: thresholds.alertScoreDropPts ?? item.alertScoreDropPts ?? 15,
+        }
+      : item
+  )
   storage.set(WATCHLIST_KEY, JSON.stringify(next))
   $watchlist.set(next)
 }

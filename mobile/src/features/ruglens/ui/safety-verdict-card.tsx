@@ -6,8 +6,13 @@ import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { useAppCluster } from '@/features/cluster/data-access/cluster-provider'
 import { useWalletSignAndSendTransaction } from '@/features/wallet/data-access/use-wallet-sign-and-send-transaction'
 import { useSeekerIdentity } from '@/features/ruglens/data-access/use-seeker-identity'
-import { formatUsdCompact, type TokenScanResponse } from '@/features/ruglens/data-access/ruglens-api'
-import { $judgePreviewSgt } from '@/features/ruglens/data-access/watchlist-store'
+import {
+  formatUsdCompact,
+  postVerifiedAttestation,
+  type CommunityAuditsSummary,
+  type TokenScanResponse,
+} from '@/features/ruglens/data-access/ruglens-api'
+import { $judgePreviewSgt, $proxyUrl } from '@/features/ruglens/data-access/watchlist-store'
 import { SparklineChart } from '@/features/ruglens/ui/sparkline-chart'
 import { LiveWhaleTape } from '@/features/ruglens/ui/live-whale-tape'
 
@@ -22,16 +27,19 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
   const { client, cluster } = useAppCluster()
   const seeker = useSeekerIdentity(account?.address)
   const judgePreviewSgt = useStore($judgePreviewSgt)
+  const proxyUrl = useStore($proxyUrl)
   const [attestSig, setAttestSig] = useState<string | null>(null)
   const [attestError, setAttestError] = useState<string | null>(null)
+  const [audits, setAudits] = useState<CommunityAuditsSummary | null>(data.communityAudits || null)
 
-  const { verdict, token, primaryPool } = data
+  const { verdict, token, primaryPool, sellCheck } = data
   const hasSgt = Boolean(seeker.data?.hasSgt) || judgePreviewSgt
 
   useEffect(() => {
     setAttestSig(null)
     setAttestError(null)
-  }, [data.address])
+    setAudits(data.communityAudits || null)
+  }, [data.address, data.communityAudits])
 
   useEffect(() => {
     if (verdict.rating === 'HIGH_RISK') {
@@ -57,7 +65,8 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
   })
 
   const clusterLabel = String(cluster.id || 'devnet').replace('solana:', '')
-  const explorerClusterParam = clusterLabel === 'mainnet' || clusterLabel === 'mainnet-beta' ? '' : `?cluster=${clusterLabel}`
+  const explorerClusterParam =
+    clusterLabel === 'mainnet' || clusterLabel === 'mainnet-beta' ? '' : `?cluster=${clusterLabel}`
 
   async function handleOnChainAttest() {
     setAttestError(null)
@@ -69,9 +78,26 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
       }
       const auditor = seeker.data?.skrDomain || account.address.slice(0, 8)
       const sgtTag = hasSgt ? '|SGT' : ''
-      const memo = `RugLens|v1|auditor:${auditor}${sgtTag}|${token.symbol}|${verdict.score}/100|${verdict.rating}|${data.address.slice(0, 12)}`
-      const sig = await memoMutation.mutateAsync(memo)
-      setAttestSig(String(sig))
+      const memo = `RugLens|v1.2|auditor:${auditor}${sgtTag}|${token.symbol}|${verdict.score}/100|${verdict.rating}|${data.address.slice(0, 12)}`
+      const sig = String(await memoMutation.mutateAsync(memo))
+      setAttestSig(sig)
+
+      // Publish verified on-chain attestation to Seeker Community Audits feed
+      try {
+        const resp = await postVerifiedAttestation(proxyUrl, {
+          signature: sig,
+          mint: data.address,
+          symbol: token.symbol,
+          score: verdict.score,
+          rating: verdict.rating,
+          auditor,
+          isSgt: hasSgt,
+          cluster: clusterLabel,
+        })
+        if (resp?.summary) setAudits(resp.summary)
+      } catch {
+        // On-chain tx already succeeded; Explorer link remains clickable
+      }
     } catch (e) {
       setAttestError(e instanceof Error ? e.message : 'Wallet signing cancelled')
     }
@@ -85,6 +111,39 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
     Linking.openURL(swapUrl).catch(() => {})
   }
 
+  const sellBadge =
+    sellCheck?.status === 'VERIFIED_SELLABLE'
+      ? {
+          bg: 'border-emerald-500/30 bg-emerald-500/10',
+          text: 'text-emerald-700 dark:text-emerald-300',
+          icon: 'checkmark-done-circle' as const,
+          color: '#10B981',
+          title: `Jupiter Sellable · ${sellCheck.priceImpactPct ?? 0}% impact`,
+          sub: `Simulated $${sellCheck.simulatedUsd} exit via ${sellCheck.routeLabel || 'Jupiter'}`,
+        }
+      : sellCheck?.status === 'MODERATE_SLIPPAGE'
+        ? {
+            bg: 'border-amber-500/30 bg-amber-500/10',
+            text: 'text-amber-700 dark:text-amber-300',
+            icon: 'alert-circle' as const,
+            color: '#F59E0B',
+            title: `Elevated Exit Slippage · ${sellCheck.priceImpactPct}%`,
+            sub: `Simulated $${sellCheck.simulatedUsd} Jupiter sell via ${sellCheck.routeLabel || 'DEX'}`,
+          }
+        : sellCheck?.status === 'UNSELLABLE' || sellCheck?.status === 'HIGH_SLIPPAGE'
+          ? {
+              bg: 'border-red-500/40 bg-red-500/15',
+              text: 'text-red-700 dark:text-red-300',
+              icon: 'skull' as const,
+              color: '#EF4444',
+              title:
+                sellCheck.status === 'UNSELLABLE'
+                  ? 'Honeypot Warning: Unsellable on Jupiter'
+                  : `Extreme Exit Slippage: ${sellCheck.priceImpactPct}%`,
+              sub: `Simulated $${sellCheck.simulatedUsd} token -> USDC exit failed safety threshold`,
+            }
+          : null
+
   return (
     <View className="gap-4 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
       {/* Mainnet Data / Signing Cluster Clarity Pill */}
@@ -94,8 +153,8 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         </Text>
         <View className="flex-row items-center gap-1.5">
           {hasSgt && (
-            <Text className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-              SGT
+            <Text className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+              SGT Verified
             </Text>
           )}
           {seeker.data?.skrDomain && (
@@ -136,6 +195,17 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         </View>
       </View>
 
+      {/* Jupiter Honeypot / Sellability Pre-Check Pill */}
+      {sellBadge && (
+        <View className={`flex-row items-center gap-2.5 rounded-xl border px-3 py-2.5 ${sellBadge.bg}`}>
+          <Ionicons color={sellBadge.color} name={sellBadge.icon} size={18} />
+          <View className="flex-1">
+            <Text className={`text-xs font-bold ${sellBadge.text}`}>{sellBadge.title}</Text>
+            <Text className="text-[11px] text-neutral-600 dark:text-neutral-400">{sellBadge.sub}</Text>
+          </View>
+        </View>
+      )}
+
       {/* 24h OHLCV Sparkline */}
       <SparklineChart ohlcv={data.ohlcv24h} />
 
@@ -173,14 +243,63 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         ))}
       </View>
 
-      {/* Live Whale Trade Tape (seeded from scan response to eliminate extra request) */}
+      {/* Live Whale Trade Tape (CoinGecko WS + REST) */}
       {primaryPool?.address && (
         <LiveWhaleTape
+          initialSource={data.liveTapeSource}
           initialTrades={data.liveTape}
           isHighRisk={verdict.rating === 'HIGH_RISK'}
           poolAddress={primaryPool.address}
         />
       )}
+
+      {/* Crowd-Verified Seeker Community Audits Strip */}
+      <View className="gap-2 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
+        <View className="flex-row items-center justify-between">
+          <View className="flex-row items-center gap-1.5">
+            <Ionicons color="#10B981" name="people-circle-outline" size={16} />
+            <Text className="text-xs font-bold uppercase tracking-wide text-neutral-700 dark:text-neutral-200">
+              Seeker Community Audits ({audits?.count ?? 0})
+            </Text>
+          </View>
+          {audits && audits.count > 0 && audits.avgScore !== null && (
+            <Text className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+              Avg {audits.avgScore}/100 · {audits.sgtCount} SGT
+            </Text>
+          )}
+        </View>
+        {!audits || audits.items.length === 0 ? (
+          <Text className="text-[11px] text-neutral-500">
+            No Seeker attestations yet. Tap Attest On-Chain below to be the first verified auditor for {token.symbol}.
+          </Text>
+        ) : (
+          <View className="gap-1.5">
+            {audits.items.slice(0, 3).map((item) => {
+              const txParam = item.cluster === 'mainnet' ? '' : `?cluster=${item.cluster}`
+              return (
+                <Pressable
+                  key={item.signature}
+                  className="flex-row items-center justify-between rounded-lg bg-white px-2.5 py-2 dark:bg-neutral-950"
+                  onPress={() =>
+                    Linking.openURL(`https://explorer.solana.com/tx/${item.signature}${txParam}`).catch(() => {})
+                  }
+                >
+                  <View className="flex-row items-center gap-1.5">
+                    <Text className="text-xs font-bold text-neutral-900 dark:text-neutral-100">{item.auditor}</Text>
+                    {item.isSgt && (
+                      <Text className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300">
+                        SGT
+                      </Text>
+                    )}
+                    <Text className="text-[11px] text-neutral-500">{item.score}/100</Text>
+                  </View>
+                  <Ionicons color="#10B981" name="open-outline" size={14} />
+                </Pressable>
+              )
+            })}
+          </View>
+        )}
+      </View>
 
       {/* Primary Pool Info */}
       {primaryPool && (
@@ -251,7 +370,7 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
       {/* Required CoinGecko API Attribution */}
       <View className="flex-row items-center justify-between border-t border-neutral-200 pt-2.5 dark:border-neutral-800">
         <Text className="text-[11px] font-medium text-neutral-500">{data.attribution}</Text>
-        <Text className="text-[11px] text-neutral-400">RugLens v1.1.1</Text>
+        <Text className="text-[11px] text-neutral-400">RugLens v1.2.0</Text>
       </View>
     </View>
   )

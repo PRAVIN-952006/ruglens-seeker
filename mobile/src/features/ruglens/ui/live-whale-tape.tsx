@@ -8,10 +8,16 @@ import { $proxyUrl } from '@/features/ruglens/data-access/watchlist-store'
 interface LiveWhaleTapeProps {
   poolAddress: string | null
   initialTrades?: LiveTrade[]
+  initialSource?: 'ws' | 'rest'
   isHighRisk?: boolean
 }
 
-export function LiveWhaleTape({ poolAddress, initialTrades = [], isHighRisk = false }: LiveWhaleTapeProps) {
+export function LiveWhaleTape({
+  poolAddress,
+  initialTrades = [],
+  initialSource = 'rest',
+  isHighRisk = false,
+}: LiveWhaleTapeProps) {
   const proxyUrl = useStore($proxyUrl)
   const lastWhaleTx = useRef<string>('')
 
@@ -24,6 +30,7 @@ export function LiveWhaleTape({ poolAddress, initialTrades = [], isHighRisk = fa
   })
 
   const trades = tapeQuery.data?.trades?.length ? tapeQuery.data.trades : initialTrades
+  const isWsLive = tapeQuery.data?.source === 'ws' || Boolean(tapeQuery.data?.wsConnected) || initialSource === 'ws'
 
   // Subtle haptic tick when a $5K+ whale sell hits a HIGH_RISK token
   useEffect(() => {
@@ -40,12 +47,24 @@ export function LiveWhaleTape({ poolAddress, initialTrades = [], isHighRisk = fa
     <View className="gap-2 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
       <View className="flex-row items-center justify-between">
         <View className="flex-row items-center gap-1.5">
-          <View className="h-2 w-2 rounded-full bg-emerald-500" />
+          <View className={`h-2 w-2 rounded-full ${isWsLive ? 'bg-emerald-500' : 'bg-amber-500'}`} />
           <Text className="text-xs font-bold uppercase tracking-wide text-neutral-700 dark:text-neutral-200">
             Live Whale Tape
           </Text>
         </View>
-        <Text className="text-[10px] text-neutral-500">Auto-refreshes 8s · CoinGecko</Text>
+        <View
+          className={`rounded-full px-2 py-0.5 ${
+            isWsLive ? 'bg-emerald-500/15' : 'bg-neutral-200 dark:bg-neutral-800'
+          }`}
+        >
+          <Text
+            className={`text-[10px] font-bold ${
+              isWsLive ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-500'
+            }`}
+          >
+            {isWsLive ? 'LIVE WS · CoinGecko' : '8s Poll · CoinGecko'}
+          </Text>
+        </View>
       </View>
 
       <View className="gap-1.5">

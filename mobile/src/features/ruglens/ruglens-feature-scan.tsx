@@ -4,13 +4,16 @@ import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import * as Clipboard from 'expo-clipboard'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
+import { useSeekerIdentity } from '@/features/ruglens/data-access/use-seeker-identity'
 import {
   extractSolanaAddress,
   scanSolanaToken,
   SOLANA_QUICK_PRESETS,
 } from '@/features/ruglens/data-access/ruglens-api'
 import {
+  $judgePreviewSgt,
   $proxyUrl,
   $selectedScanAddress,
   $watchlist,
@@ -21,6 +24,11 @@ import { SafetyVerdictCard } from '@/features/ruglens/ui/safety-verdict-card'
 import { QrScannerModal } from '@/features/ruglens/ui/qr-scanner-modal'
 
 export function RuglensFeatureScan() {
+  const { account } = useMobileWallet()
+  const seeker = useSeekerIdentity(account?.address)
+  const judgePreviewSgt = useStore($judgePreviewSgt)
+  const hasSgt = Boolean(seeker.data?.hasSgt) || judgePreviewSgt
+
   const proxyUrl = useStore($proxyUrl)
   const activeAddress = useStore($selectedScanAddress)
   const watchlist = useStore($watchlist)
@@ -28,8 +36,8 @@ export function RuglensFeatureScan() {
   const [input, setInput] = useState(activeAddress)
   const [inputError, setInputError] = useState<string | null>(null)
   const [qrOpen, setQrOpen] = useState(false)
+  const [slowWarmup, setSlowWarmup] = useState(false)
 
-  // Keep input box synchronized whenever another tab, QR scan, or deep-link selects a token
   useEffect(() => {
     setInput(activeAddress)
     setInputError(null)
@@ -40,13 +48,23 @@ export function RuglensFeatureScan() {
     queryFn: () => scanSolanaToken(proxyUrl, activeAddress),
     enabled: Boolean(activeAddress),
     staleTime: 20_000,
-    retry: 1,
+    retry: 2,
+    retryDelay: 2_500,
   })
+
+  useEffect(() => {
+    if (!scanQuery.isLoading) {
+      setSlowWarmup(false)
+      return
+    }
+    const timer = setTimeout(() => setSlowWarmup(true), 4_000)
+    return () => clearTimeout(timer)
+  }, [scanQuery.isLoading])
 
   function handleScanSubmit(rawValue?: string) {
     const addr = extractSolanaAddress(rawValue ?? input)
     if (!addr) {
-      setInputError('Enter a valid Solana token mint address or DexScreener / Pump.fun URL.')
+      setInputError('Enter a valid 32-byte Solana mint address or DexScreener / Pump.fun / Solana Pay link.')
       return
     }
     setInputError(null)
@@ -68,6 +86,7 @@ export function RuglensFeatureScan() {
   }
 
   const isSaved = watchlist.some((w) => w.address === activeAddress)
+  const freeSlotLimitReached = !hasSgt && !isSaved && watchlist.length >= 3
 
   return (
     <ShellUiPage>
@@ -152,7 +171,16 @@ export function RuglensFeatureScan() {
         {scanQuery.isLoading && (
           <View className="items-center gap-2 rounded-2xl border border-neutral-200 bg-white p-8 dark:border-neutral-800 dark:bg-neutral-950">
             <ActivityIndicator color="#10B981" size="large" />
-            <Text className="text-xs text-neutral-500">Loading Solana pools, holders &amp; trades...</Text>
+            <Text className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              {slowWarmup
+                ? 'Waking CoinGecko Analyst engine...'
+                : 'Checking CoinGecko pools, Solana RPC authorities & Jupiter exit route...'}
+            </Text>
+            {slowWarmup && (
+              <Text className="text-center text-[11px] text-neutral-500">
+                First cold request can take a few seconds. Subsequent scans render in &lt;300ms.
+              </Text>
+            )}
           </View>
         )}
 
@@ -178,7 +206,12 @@ export function RuglensFeatureScan() {
             onToggleSave={() => {
               if (isSaved) {
                 removeWatchlist(activeAddress)
+              } else if (freeSlotLimitReached) {
+                setInputError(
+                  'Standard wallets can guard up to 3 tokens. Hold a Seeker Genesis Token (SGT) or enable SGT Preview in Portfolio for unlimited Guardian slots.'
+                )
               } else {
+                setInputError(null)
                 upsertWatchlist({
                   address: activeAddress,
                   symbol: scanQuery.data.token.symbol,
@@ -187,6 +220,7 @@ export function RuglensFeatureScan() {
                   lastRating: scanQuery.data.verdict.rating,
                   lastPriceUsd: scanQuery.data.token.priceUsd,
                   alertPriceDropPct: 10,
+                  alertScoreDropPts: 15,
                   savedAt: Date.now(),
                 })
               }

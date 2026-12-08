@@ -13,6 +13,7 @@ import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/c
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
 import {
+  DEFAULT_PROXY_URL,
   extractSolanaAddress,
   scanSolanaToken,
   wakeBackend,
@@ -25,7 +26,7 @@ import {
   upsertWatchlist,
 } from '@/features/ruglens/data-access/watchlist-store'
 
-const identity: AppIdentity = { name: 'RugLens', uri: 'https://ruglens.app' }
+const identity: AppIdentity = { name: 'RugLens', uri: DEFAULT_PROXY_URL, icon: '/icon.png' }
 const queryClient = new QueryClient()
 const clusterConfig = createClusterProps()
 
@@ -52,17 +53,26 @@ function AppWalletProviders({ children }: PropsWithChildren) {
     // 1. Silently wake backend proxy on launch to absorb cold starts
     wakeBackend(proxy)
 
-    // 2. Foreground Watchlist Guardian delta check (notify if any watched token dropped >15 pts)
-    const watched = $watchlist.get().slice(0, 3)
+    // 2. Foreground Watchlist Guardian delta check (respects per-token price & score thresholds)
+    const watched = $watchlist.get().slice(0, 5)
     if (watched.length > 0) {
       Promise.allSettled(
         watched.map(async (item) => {
           const live = await scanSolanaToken(proxy, item.address)
-          const drop = item.lastScore - live.verdict.score
-          if (drop >= 15) {
+          const scoreDrop = item.lastScore - live.verdict.score
+          const scoreThreshold = item.alertScoreDropPts ?? 15
+          const priceDropPct =
+            item.lastPriceUsd > 0 ? ((item.lastPriceUsd - live.token.priceUsd) / item.lastPriceUsd) * 100 : 0
+          const priceThreshold = item.alertPriceDropPct || 10
+
+          if (scoreDrop >= scoreThreshold || priceDropPct >= priceThreshold) {
+            const reason =
+              scoreDrop >= scoreThreshold
+                ? `Safety score fell -${scoreDrop} pts to ${live.verdict.score}/100 (${live.verdict.rating})`
+                : `Price dropped -${priceDropPct.toFixed(1)}% below your -${priceThreshold}% threshold`
             await fireGuardianNotification({
-              title: `RugLens Alert: ${item.symbol} dropped -${drop} pts`,
-              body: `Safety score fell from ${item.lastScore} to ${live.verdict.score}/100 (${live.verdict.rating}). Tap to review.`,
+              title: `RugLens Alert: ${item.symbol} Risk Trigger`,
+              body: `${reason}. Tap to review or exit.`,
               address: item.address,
             })
             upsertWatchlist({

@@ -7,7 +7,6 @@ import { Pressable, Text, View } from 'react-native'
 import { useTheme } from '@/features/shell/data-access/use-theme'
 import { useGetBalance } from '@/features/wallet/data-access/use-get-balance'
 import { formatError } from './util/format-error'
-import { WalletUiStatusAlert } from './ui/wallet-ui-status-alert'
 
 export const LAMPORTS_PER_SOL = 1_000_000_000n
 function formatLamports(lamports: Lamports) {
@@ -27,7 +26,6 @@ export function WalletFeatureBalance({ account }: { account: Account }) {
   const { tintColor } = useTheme()
   const value = balance.data?.value
   const balanceText = value !== undefined ? formatLamports(value) : balance.isError ? 'Unable to load' : 'Loading...'
-  // A failed refetch keeps the last value, so say so rather than passing it off as current.
   const isStale = value !== undefined && balance.isError
 
   return (
@@ -55,7 +53,10 @@ export function WalletFeatureBalance({ account }: { account: Account }) {
           ) : null}
         </View>
         {balance.isError ? (
-          <WalletUiStatusAlert description={formatError(balance.error)} status="danger" title="Balance error" />
+          <View className="rounded-xl border border-red-500/30 bg-red-500/10 p-2.5">
+            <Text className="text-xs font-bold text-red-700 dark:text-red-300">Balance error</Text>
+            <Text className="text-[11px] text-red-600 dark:text-red-400">{formatError(balance.error)}</Text>
+          </View>
         ) : null}
       </Card.Body>
     </Card>

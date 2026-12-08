@@ -31,16 +31,17 @@ release:
       uri: ./assets/screenshot-4-alerts.png
   files:
     - purpose: install
-      uri: ./ruglens-v1.1.0-release.apk
+      uri: ./ruglens-v1.2.0-release.apk
   catalog:
     en-US:
       name: RugLens
       short_description: Pre-swap Solana token rug scanner powered by CoinGecko API.
       long_description: >
         Scan any of 51M+ Solana tokens before you swap. RugLens combines CoinGecko
-        Analyst on-chain pools, holder concentration, OHLCV, and live whale trades
-        with native Seeker haptics, Camera QR scanning, MWA on-chain attestations,
+        Analyst on-chain REST + WebSocket streams, direct Solana RPC Mint & Freeze
+        Authority verification, Jupiter Quote API honeypot sellability checks, and
+        crowd-verified MWA Seeker Community Audits with native Camera QR scanning,
         .skr identity, Seeker Genesis Token (SGT) verification, and live SPL
         portfolio rug audits.
-      new_in_version: v1.1.0 release with native Camera QR scan, clipboard URL extraction, live Mainnet SPL portfolio audit, Android Guardian push alerts, and clickable Solana Explorer attestations.
-      saga_features: Native MWA signing, .skr domain resolution, SGT verification, Camera QR scan, haptic risk alerts, Android Guardian notifications.
+      new_in_version: v1.2.0 release with CoinGecko Analyst WebSocket live tape, on-chain RPC Mint & Freeze authority verification, Jupiter honeypot sellability pre-checks, crowd-verified Seeker Community Audits, per-token Guardian thresholds, and lean release APK.
+      saga_features: Native MWA signing, .skr domain resolution, SGT verification & Pro perks, Camera QR scan, haptic risk alerts, Android Guardian notifications.

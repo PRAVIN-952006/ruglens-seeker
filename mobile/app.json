@@ -12,7 +12,7 @@
         "android.permission.RECORD_AUDIO"
       ],
       "package": "com.ruglens.seeker",
-      "versionCode": 3,
+      "versionCode": 4,
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.CAMERA"
@@ -29,13 +29,6 @@
     "name": "RugLens",
     "orientation": "portrait",
     "plugins": [
-      [
-        "expo-dev-client",
-        {
-          "showMenuAtLaunch": false,
-          "skipOnboarding": true
-        }
-      ],
       "expo-router",
       [
         "expo-splash-screen",
@@ -60,7 +53,7 @@
     ],
     "scheme": "ruglens",
     "slug": "ruglens",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "userInterfaceStyle": "automatic",
     "web": {
       "favicon": "./assets/images/favicon.png",

@@ -20,6 +20,42 @@ export interface SafetyVerdict {
   flags: SafetyFlag[]
 }
 
+export interface SellCheckResult {
+  sellable: boolean | null
+  status: 'VERIFIED_SELLABLE' | 'MODERATE_SLIPPAGE' | 'HIGH_SLIPPAGE' | 'UNSELLABLE' | 'UNAVAILABLE'
+  priceImpactPct: number | null
+  routeLabel: string | null
+  simulatedUsd: number
+}
+
+export interface OnChainMintSummary {
+  verifiedOnChain: boolean
+  isToken2022: boolean
+  mintAuthorityRenounced: boolean
+  freezeAuthorityRenounced: boolean
+}
+
+export interface CommunityAttestation {
+  signature: string
+  mint: string
+  symbol: string
+  score: number
+  rating: 'SAFE' | 'CAUTION' | 'HIGH_RISK'
+  auditor: string
+  isSgt: boolean
+  cluster: 'mainnet' | 'devnet'
+  verifiedOnChain: boolean
+  createdAt: string
+}
+
+export interface CommunityAuditsSummary {
+  mint: string
+  count: number
+  sgtCount: number
+  avgScore: number | null
+  items: CommunityAttestation[]
+}
+
 export interface TokenScanResponse {
   address: string
   token: {
@@ -33,6 +69,9 @@ export interface TokenScanResponse {
     websites: string[]
   }
   verdict: SafetyVerdict
+  sellCheck?: SellCheckResult | null
+  onChainMint?: OnChainMintSummary | null
+  communityAudits?: CommunityAuditsSummary | null
   primaryPool: {
     address: string | null
     name: string
@@ -43,6 +82,7 @@ export interface TokenScanResponse {
   } | null
   ohlcv24h: number[][]
   liveTape: LiveTrade[]
+  liveTapeSource?: 'ws' | 'rest'
   attribution: string
 }
 
@@ -72,11 +112,67 @@ export const SOLANA_QUICK_PRESETS: Array<{ symbol: string; name: string; address
   { symbol: 'PYTH', name: 'Pyth Network', address: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3' },
 ]
 
+// Strict 32-byte Base58 decoder (prevents false-positive English words or truncated strings)
+const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+
+export function is32ByteSolanaAddress(candidate: string): boolean {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(candidate)) return false
+  const bytes: number[] = [0]
+  for (let i = 0; i < candidate.length; i++) {
+    const val = BASE58_ALPHABET.indexOf(candidate[i])
+    if (val < 0) return false
+    let carry = val
+    for (let j = 0; j < bytes.length; j++) {
+      carry += bytes[j] * 58
+      bytes[j] = carry & 0xff
+      carry >>= 8
+    }
+    while (carry > 0) {
+      bytes.push(carry & 0xff)
+      carry >>= 8
+    }
+  }
+  let leadingZeros = 0
+  for (let i = 0; i < candidate.length && candidate[i] === '1'; i++) {
+    leadingZeros++
+  }
+  const decodedLength = leadingZeros + (bytes.length === 1 && bytes[0] === 0 ? 0 : bytes.length)
+  return decodedLength === 32
+}
+
 export function extractSolanaAddress(raw: string): string | null {
   const trimmed = raw.trim()
-  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(trimmed)) return trimmed
-  const match = trimmed.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/)
-  return match ? match[0] : null
+  if (!trimmed) return null
+  if (is32ByteSolanaAddress(trimmed)) return trimmed
+
+  // 1. Solana Pay QR: solana:<recipient>?spl-token=<mint> -> prioritize spl-token mint
+  if (trimmed.toLowerCase().startsWith('solana:')) {
+    const splTokenMatch = trimmed.match(/[?&]spl-token=([1-9A-HJ-NP-Za-km-z]{32,44})/i)
+    if (splTokenMatch && is32ByteSolanaAddress(splTokenMatch[1])) return splTokenMatch[1]
+    const baseMatch = trimmed.match(/^solana:([1-9A-HJ-NP-Za-km-z]{32,44})/i)
+    if (baseMatch && is32ByteSolanaAddress(baseMatch[1])) return baseMatch[1]
+  }
+
+  // 2. Known Solana DEX / Explorer URL patterns
+  const urlPatterns = [
+    /dexscreener\.com\/solana\/([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+    /pump\.fun\/(?:coin\/)?([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+    /birdeye\.so\/token\/([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+    /solscan\.io\/(?:token|account)\/([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+    /ruglens:\/\/scan\/([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+    /jup\.ag\/swap\/[^/?#]*-([1-9A-HJ-NP-Za-km-z]{32,44})/i,
+  ]
+  for (const re of urlPatterns) {
+    const m = trimmed.match(re)
+    if (m && is32ByteSolanaAddress(m[1])) return m[1]
+  }
+
+  // 3. Fallback: scan all base58 tokens and return the first valid 32-byte pubkey
+  const allMatches = trimmed.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/g) || []
+  for (const candidate of allMatches) {
+    if (is32ByteSolanaAddress(candidate)) return candidate
+  }
+  return null
 }
 
 export interface LiveTrade {
@@ -86,11 +182,14 @@ export interface LiveTrade {
   priceUsd: number
   timestamp: string | null
   isWhale: boolean
+  source?: 'ws' | 'rest'
 }
 
 export interface LiveTapeResponse {
   cached: boolean
   poolAddress: string
+  wsConnected?: boolean
+  source?: 'ws' | 'rest'
   trades: LiveTrade[]
   attribution: string
 }
@@ -127,13 +226,22 @@ export interface WalletTokenBalance {
   balance: number
 }
 
-async function fetchBackendJson<T>(baseUrl: string, endpoint: string): Promise<T> {
+async function fetchBackendJson<T>(
+  baseUrl: string,
+  endpoint: string,
+  init?: { method?: 'GET' | 'POST'; body?: unknown }
+): Promise<T> {
   const cleanBase = baseUrl.replace(/\/+$/, '')
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 35_000)
+  const timer = setTimeout(() => controller.abort(), 45_000)
   try {
     const res = await fetch(`${cleanBase}${endpoint}`, {
-      headers: { accept: 'application/json' },
+      method: init?.method || 'GET',
+      headers: {
+        accept: 'application/json',
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: init?.body ? JSON.stringify(init.body) : undefined,
       signal: controller.signal,
     })
     const json = await res.json().catch(() => ({}))
@@ -159,6 +267,29 @@ export function fetchLiveTape(baseUrl: string, poolAddress: string): Promise<Liv
   return fetchBackendJson<LiveTapeResponse>(baseUrl, `/api/solana/live-tape/${poolAddress}`)
 }
 
+export function fetchCommunityAttestations(baseUrl: string, mint: string): Promise<CommunityAuditsSummary> {
+  return fetchBackendJson<CommunityAuditsSummary>(baseUrl, `/api/solana/attestations/${mint}`)
+}
+
+export function postVerifiedAttestation(
+  baseUrl: string,
+  payload: {
+    signature: string
+    mint: string
+    symbol: string
+    score: number
+    rating: 'SAFE' | 'CAUTION' | 'HIGH_RISK'
+    auditor: string
+    isSgt: boolean
+    cluster: string
+  }
+): Promise<{ entry: CommunityAttestation; summary: CommunityAuditsSummary }> {
+  return fetchBackendJson(baseUrl, '/api/solana/attestations', {
+    method: 'POST',
+    body: payload,
+  })
+}
+
 export function fetchPortfolioAudit(
   baseUrl: string,
   items: WalletTokenBalance[]
@@ -178,8 +309,24 @@ export function fetchDemoPortfolioAudit(baseUrl: string): Promise<PortfolioAudit
 }
 
 export async function fetchMainnetWalletHoldings(
-  ownerAddress: string
+  ownerAddress: string,
+  baseUrl?: string
 ): Promise<{ holdings: WalletTokenBalance[]; rpcError: string | null }> {
+  // Prefer backend Mainnet RPC proxy first (avoids public client IP throttling)
+  if (baseUrl) {
+    try {
+      const resp = await fetchBackendJson<{ holdings: WalletTokenBalance[] }>(
+        baseUrl,
+        `/api/solana/wallet-holdings/${ownerAddress}`
+      )
+      if (Array.isArray(resp.holdings)) {
+        return { holdings: resp.holdings, rpcError: null }
+      }
+    } catch {
+      // Fall through to direct public Mainnet RPC
+    }
+  }
+
   const rpcCall = async (method: string, params: unknown[]) => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 12_000)
@@ -243,7 +390,6 @@ export async function fetchMainnetWalletHoldings(
         const mint = info?.mint
         const amt = Number(info?.tokenAmount?.uiAmount || 0)
         const decimals = Number(info?.tokenAmount?.decimals ?? 0)
-        // Skip zero balances and 0-decimal NFTs (amount === 1)
         if (!mint || !Number.isFinite(amt) || amt <= 0) continue
         if (decimals === 0 && amt === 1) continue
         map.set(mint, (map.get(mint) || 0) + amt)

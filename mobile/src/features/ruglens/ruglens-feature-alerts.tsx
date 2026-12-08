@@ -3,21 +3,33 @@ import { Pressable, ScrollView, Text, TextInput, Vibration, View } from 'react-n
 import { useStore } from '@nanostores/react'
 import { useRouter } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { useMobileWallet } from '@wallet-ui/react-native-kit'
 import { ShellUiPage } from '@/features/shell/ui/shell-ui-page'
 import { ShellUiThemeSwitcher } from '@/features/shell/ui/shell-ui-theme-switcher'
 import { ClusterUiSelect } from '@/features/cluster/ui/cluster-ui-select'
+import { useSeekerIdentity } from '@/features/ruglens/data-access/use-seeker-identity'
 import { formatUsdCompact } from '@/features/ruglens/data-access/ruglens-api'
 import { fireGuardianNotification } from '@/features/ruglens/data-access/guardian-notifications'
 import {
+  $judgePreviewSgt,
   $proxyUrl,
   $selectedScanAddress,
   $watchlist,
   removeWatchlist,
   setProxyUrl,
+  updateWatchlistThresholds,
 } from '@/features/ruglens/data-access/watchlist-store'
+
+const PRICE_DROP_PRESETS = [10, 20] as const
+const SCORE_DROP_PRESETS = [10, 15, 25] as const
 
 export function RuglensFeatureAlerts() {
   const router = useRouter()
+  const { account } = useMobileWallet()
+  const seeker = useSeekerIdentity(account?.address)
+  const judgePreviewSgt = useStore($judgePreviewSgt)
+  const hasSgt = Boolean(seeker.data?.hasSgt) || judgePreviewSgt
+
   const watchlist = useStore($watchlist)
   const proxyUrl = useStore($proxyUrl)
   const [simulatedAlert, setSimulatedAlert] = useState<string | null>(null)
@@ -32,7 +44,6 @@ export function RuglensFeatureAlerts() {
 
     setSimulatedAlert(`GUARDIAN ALERT: ${body}`)
 
-    // Fire a real Android system notification that deep-links back to /scan
     await fireGuardianNotification({
       title: `RugLens Guardian: ${targetSymbol} Risk Spike`,
       body,
@@ -66,19 +77,31 @@ export function RuglensFeatureAlerts() {
 
         {/* Watchlist Guardian Card */}
         <View className="gap-3 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1 pr-2">
-              <Text className="text-base font-bold text-neutral-950 dark:text-white">
-                Watchlist Guardian ({watchlist.length})
-              </Text>
+          <View className="flex-row items-center justify-between gap-2">
+            <View className="flex-1">
+              <View className="flex-row items-center gap-2">
+                <Text className="text-base font-bold text-neutral-950 dark:text-white">
+                  Watchlist Guardian ({watchlist.length}/{hasSgt ? '∞' : '3'})
+                </Text>
+                {hasSgt && (
+                  <Text className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                    SGT Pro
+                  </Text>
+                )}
+              </View>
               <Text className="text-xs text-neutral-500">
-                Native Android push alerts on score drop &gt;15 pts or liquidity drain
+                Per-token Android push thresholds · {hasSgt ? 'Unlimited SGT slots' : '3 free slots (SGT unlocks unlimited)'}
               </Text>
             </View>
-            <Pressable className="rounded-xl bg-red-600 px-3 py-2" onPress={triggerSimulatedRugAlert}>
-              <Text className="text-[11px] font-bold text-white">Test Push</Text>
-            </Pressable>
           </View>
+
+          <Pressable
+            className="flex-row items-center justify-center gap-1.5 rounded-xl bg-red-600 py-2.5"
+            onPress={triggerSimulatedRugAlert}
+          >
+            <Ionicons color="#FFFFFF" name="notifications" size={15} />
+            <Text className="text-xs font-bold text-white">Simulate Rug Drain (Judge Demo)</Text>
+          </Pressable>
 
           {watchlist.length === 0 ? (
             <View className="items-center gap-1.5 rounded-xl border border-neutral-200 bg-neutral-50 p-6 dark:border-neutral-800 dark:bg-neutral-900">
@@ -87,32 +110,85 @@ export function RuglensFeatureAlerts() {
                 No Guardian alerts armed yet
               </Text>
               <Text className="text-center text-[11px] text-neutral-500">
-                Scan any Solana token and tap Watch Alert to track its safety score and liquidity on your phone.
+                Scan any Solana token and tap Watch Alert to track its safety score and price drop thresholds.
               </Text>
             </View>
           ) : (
-            watchlist.map((item) => (
-              <Pressable
-                key={item.address}
-                className="flex-row items-center justify-between rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900"
-                onPress={() => {
-                  $selectedScanAddress.set(item.address)
-                  router.navigate('/scan')
-                }}
-              >
-                <View className="flex-1 pr-2">
-                  <Text className="text-sm font-bold text-neutral-950 dark:text-white">
-                    {item.name} ({item.symbol})
-                  </Text>
-                  <Text className="text-xs text-neutral-500">
-                    Baseline {item.lastScore}/100 ({item.lastRating}) · {formatUsdCompact(item.lastPriceUsd)}
-                  </Text>
+            watchlist.map((item) => {
+              const priceDrop = item.alertPriceDropPct || 10
+              const scoreDrop = item.alertScoreDropPts ?? 15
+              return (
+                <View
+                  key={item.address}
+                  className="gap-2 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900"
+                >
+                  <Pressable
+                    className="flex-row items-center justify-between"
+                    onPress={() => {
+                      $selectedScanAddress.set(item.address)
+                      router.navigate('/scan')
+                    }}
+                  >
+                    <View className="flex-1 pr-2">
+                      <Text className="text-sm font-bold text-neutral-950 dark:text-white">
+                        {item.name} ({item.symbol})
+                      </Text>
+                      <Text className="text-xs text-neutral-500">
+                        Baseline {item.lastScore}/100 ({item.lastRating}) · {formatUsdCompact(item.lastPriceUsd)}
+                      </Text>
+                    </View>
+                    <Pressable className="p-2" onPress={() => removeWatchlist(item.address)}>
+                      <Ionicons color="#EF4444" name="trash-outline" size={18} />
+                    </Pressable>
+                  </Pressable>
+
+                  {/* Editable Per-Token Threshold Chips */}
+                  <View className="flex-row flex-wrap items-center gap-1.5">
+                    <Text className="text-[10px] font-semibold text-neutral-500">Alert on:</Text>
+                    {PRICE_DROP_PRESETS.map((pct) => {
+                      const active = priceDrop === pct
+                      return (
+                        <Pressable
+                          key={`p-${pct}`}
+                          className={`rounded-full px-2 py-0.5 ${
+                            active ? 'bg-emerald-600' : 'bg-neutral-200 dark:bg-neutral-800'
+                          }`}
+                          onPress={() => updateWatchlistThresholds(item.address, { alertPriceDropPct: pct })}
+                        >
+                          <Text
+                            className={`text-[10px] font-bold ${
+                              active ? 'text-white' : 'text-neutral-700 dark:text-neutral-300'
+                            }`}
+                          >
+                            -{pct}% price
+                          </Text>
+                        </Pressable>
+                      )
+                    })}
+                    {SCORE_DROP_PRESETS.map((pts) => {
+                      const active = scoreDrop === pts
+                      return (
+                        <Pressable
+                          key={`s-${pts}`}
+                          className={`rounded-full px-2 py-0.5 ${
+                            active ? 'bg-amber-600' : 'bg-neutral-200 dark:bg-neutral-800'
+                          }`}
+                          onPress={() => updateWatchlistThresholds(item.address, { alertScoreDropPts: pts })}
+                        >
+                          <Text
+                            className={`text-[10px] font-bold ${
+                              active ? 'text-white' : 'text-neutral-700 dark:text-neutral-300'
+                            }`}
+                          >
+                            -{pts} pts
+                          </Text>
+                        </Pressable>
+                      )
+                    })}
+                  </View>
                 </View>
-                <Pressable className="p-2" onPress={() => removeWatchlist(item.address)}>
-                  <Ionicons color="#EF4444" name="trash-outline" size={18} />
-                </Pressable>
-              </Pressable>
-            ))
+              )
+            })
           )}
         </View>
 
@@ -161,7 +237,7 @@ export function RuglensFeatureAlerts() {
             }}
           >
             <Text className="text-center text-[11px] text-neutral-500">
-              RugLens v1.1.1 · Data powered by CoinGecko API
+              RugLens v1.2.0 · Data powered by CoinGecko API
             </Text>
           </Pressable>
         </View>

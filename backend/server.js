@@ -2,8 +2,30 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  fetchOnChainMintInfo,
+  fetchWalletHoldingsOnChain,
+  verifyAttestationOnChain,
+  WRAPPED_SOL_MINT,
+} from "./solana-rpc.js";
+import { checkJupiterSellability } from "./jupiter-check.js";
+import {
+  addVerifiedAttestation,
+  getCommunityAuditsSummary,
+  loadAttestationsFromDisk,
+} from "./attestations-store.js";
+import {
+  attachNewTokenSseClient,
+  attachTradeSseClient,
+  getWsStatus,
+  getWsTradesForPool,
+  initCoinGeckoWebSocket,
+  subscribePoolOnWs,
+} from "./ws-stream.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const VERSION = "1.2.0";
+loadAttestationsFromDisk();
 
 // Minimal .env loader (zero external dependencies)
 const envPath = path.join(__dirname, ".env");
@@ -27,11 +49,29 @@ const STALE_TTL_MS = 10 * 60 * 1000; // 10 min stale-while-revalidate safety net
 const MAX_CACHE_ENTRIES = 500; // Bounded LRU cache to prevent memory growth
 const CG_BASE = "https://pro-api.coingecko.com/api/v3";
 
-// Stale-while-revalidate bounded LRU cache + in-flight request coalescing
+// Stale-while-revalidate bounded LRU cache + in-flight coalescing + per-IP rate limiting
 const cache = new Map();
 const inFlight = new Map();
+const rateLimitMap = new Map();
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 120;
 let cacheWarmed = false;
 let lastPingStatus = { status: API_KEY ? "warming" : "missing_key", checkedAt: 0 };
+
+function checkRateLimit(ip) {
+  const now = Date.now();
+  const entry = rateLimitMap.get(ip);
+  if (!entry || now > entry.resetAt) {
+    rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    if (rateLimitMap.size > 2000) {
+      const oldest = rateLimitMap.keys().next().value;
+      if (oldest) rateLimitMap.delete(oldest);
+    }
+    return { allowed: true };
+  }
+  entry.count += 1;
+  return { allowed: entry.count <= RATE_LIMIT_MAX };
+}
 
 function setCacheEntry(key, value) {
   if (cache.has(key)) {
@@ -122,7 +162,7 @@ function isRenouncedAuthority(val) {
   return norm === "no" || norm === "renounced" || norm === "none" || norm === "false";
 }
 
-function computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades }) {
+function computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades, onChainMint, sellCheck }) {
   const attrs = tokenInfo?.data?.attributes || {};
   const flags = [];
   let score = 100;
@@ -151,27 +191,59 @@ function computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades })
     flags.push({ level: "OK", label: "Established pool age", detail: `Top pool has traded for ${Math.floor(ageDays)} days.` });
   }
 
-  // Explicit Mint & Freeze authority checks (including renounced OK signal & unknown young-token warning)
-  const mintAuth = attrs.mint_authority;
-  const freezeAuth = attrs.freeze_authority;
-  const mintKnown = mintAuth !== null && mintAuth !== undefined && mintAuth !== "";
-  const freezeKnown = freezeAuth !== null && freezeAuth !== undefined && freezeAuth !== "";
-  const mintActive = mintKnown && !isRenouncedAuthority(mintAuth);
-  const freezeActive = freezeKnown && !isRenouncedAuthority(freezeAuth);
+  // Ground-truth On-Chain RPC Mint & Freeze Authority (preferred over CoinGecko metadata)
+  if (onChainMint?.verifiedOnChain) {
+    const mintActive = Boolean(onChainMint.mintAuthority);
+    const freezeActive = Boolean(onChainMint.freezeAuthority);
+    if (mintActive) {
+      score -= 20;
+      flags.push({ level: "HIGH", label: "Mint authority active (On-Chain)", detail: `Verified via Solana RPC: ${String(onChainMint.mintAuthority).slice(0, 8)}... can mint new supply.` });
+    }
+    if (freezeActive) {
+      score -= 20;
+      flags.push({ level: "HIGH", label: "Freeze authority active (On-Chain)", detail: `Verified via Solana RPC: ${String(onChainMint.freezeAuthority).slice(0, 8)}... can freeze accounts.` });
+    }
+    if (!mintActive && !freezeActive) {
+      flags.push({ level: "OK", label: "Mint & freeze renounced (On-Chain)", detail: `Verified directly on Solana Mainnet RPC (${onChainMint.isToken2022 ? "Token-2022" : "SPL Token"}).` });
+    }
+  } else {
+    const mintAuth = attrs.mint_authority;
+    const freezeAuth = attrs.freeze_authority;
+    const mintKnown = mintAuth !== null && mintAuth !== undefined && mintAuth !== "";
+    const freezeKnown = freezeAuth !== null && freezeAuth !== undefined && freezeAuth !== "";
+    const mintActive = mintKnown && !isRenouncedAuthority(mintAuth);
+    const freezeActive = freezeKnown && !isRenouncedAuthority(freezeAuth);
 
-  if (mintActive) {
-    score -= 20;
-    flags.push({ level: "HIGH", label: "Mint authority active", detail: "Token supply can still be minted by an authority." });
+    if (mintActive) {
+      score -= 20;
+      flags.push({ level: "HIGH", label: "Mint authority active", detail: "Token supply can still be minted by an authority." });
+    }
+    if (freezeActive) {
+      score -= 20;
+      flags.push({ level: "HIGH", label: "Freeze authority active", detail: "Token accounts can be frozen by an authority." });
+    }
+    if (mintKnown && freezeKnown && !mintActive && !freezeActive) {
+      flags.push({ level: "OK", label: "Mint & freeze authorities renounced", detail: "Supply cannot be inflated and token accounts cannot be frozen." });
+    } else if ((!mintKnown || !freezeKnown) && (ageDays === null || ageDays < 14)) {
+      score -= 5;
+      flags.push({ level: "MEDIUM", label: "Authority metadata unverified", detail: "Mint or freeze authority status is not yet indexed for this young token." });
+    }
   }
-  if (freezeActive) {
-    score -= 20;
-    flags.push({ level: "HIGH", label: "Freeze authority active", detail: "Token accounts can be frozen by an authority." });
-  }
-  if (mintKnown && freezeKnown && !mintActive && !freezeActive) {
-    flags.push({ level: "OK", label: "Mint & freeze authorities renounced", detail: "Supply cannot be inflated and token accounts cannot be frozen." });
-  } else if ((!mintKnown || !freezeKnown) && (ageDays === null || ageDays < 14)) {
-    score -= 5;
-    flags.push({ level: "MEDIUM", label: "Authority metadata unverified", detail: "Mint or freeze authority status is not yet indexed for this young token." });
+
+  // Jupiter Honeypot / Sellability Pre-Check
+  if (sellCheck) {
+    if (sellCheck.status === "UNSELLABLE") {
+      score -= 30;
+      flags.push({ level: "HIGH", label: "Honeypot risk: Unsellable on Jupiter", detail: `Simulated $${sellCheck.simulatedUsd} exit to USDC found no executable Jupiter swap route.` });
+    } else if (sellCheck.status === "HIGH_SLIPPAGE") {
+      score -= 30;
+      flags.push({ level: "HIGH", label: "Extreme exit slippage (Honeypot warning)", detail: `Simulated $${sellCheck.simulatedUsd} Jupiter sell incurs ${sellCheck.priceImpactPct}% price impact.` });
+    } else if (sellCheck.status === "MODERATE_SLIPPAGE") {
+      score -= 10;
+      flags.push({ level: "MEDIUM", label: "Elevated exit slippage on Jupiter", detail: `Simulated $${sellCheck.simulatedUsd} Jupiter sell incurs ${sellCheck.priceImpactPct}% impact via ${sellCheck.routeLabel}.` });
+    } else if (sellCheck.status === "VERIFIED_SELLABLE") {
+      flags.push({ level: "OK", label: "Verified sellable on Jupiter", detail: `Simulated $${sellCheck.simulatedUsd} exit routed via ${sellCheck.routeLabel} (${sellCheck.priceImpactPct}% impact).` });
+    }
   }
 
   // Incorporate CoinGecko Onchain gt_score into safety scoring
@@ -247,20 +319,27 @@ function computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades })
 }
 
 async function runFullTokenScan(address) {
-  const [tokenInfoRes, topPoolsRes, topHoldersRes] = await Promise.allSettled([
+  const [tokenInfoRes, topPoolsRes, topHoldersRes, onChainMintRes] = await Promise.allSettled([
     cgFetch(`/onchain/networks/solana/tokens/${address}/info`, 60_000),
     cgFetch(`/onchain/networks/solana/tokens/${address}/pools?page=1`, 30_000),
     cgFetch(`/onchain/networks/solana/tokens/${address}/top_holders?holders=10`, 60_000),
+    fetchOnChainMintInfo(address),
   ]);
 
   const tokenInfo = tokenInfoRes.status === "fulfilled" ? tokenInfoRes.value.data : null;
   const topPools = topPoolsRes.status === "fulfilled" ? topPoolsRes.value.data : null;
   const topHolders = topHoldersRes.status === "fulfilled" ? topHoldersRes.value.data : null;
+  const onChainMint = onChainMintRes.status === "fulfilled" ? onChainMintRes.value : null;
 
   const hasTokenMeta = Boolean(tokenInfo?.data?.attributes?.symbol || tokenInfo?.data?.attributes?.name);
   const hasPools = Boolean(topPools?.data && topPools.data.length > 0);
   if (!hasTokenMeta && !hasPools) {
-    // DexScreener URL fallback: resolve LP pool address -> base token mint
+    const upstreamError = tokenInfoRes.status === "rejected" && tokenInfoRes.reason?.status >= 500;
+    if (upstreamError) {
+      const err = new Error("CoinGecko API temporarily unreachable. Please retry in a few seconds.");
+      err.status = 502;
+      throw err;
+    }
     try {
       const poolLookup = await cgFetch(`/onchain/networks/solana/pools/${address}`, 30_000);
       const baseId = poolLookup?.data?.data?.relationships?.base_token?.data?.id || "";
@@ -277,7 +356,10 @@ async function runFullTokenScan(address) {
   }
 
   const primaryPoolAddr = topPools?.data?.[0]?.attributes?.address || null;
-  const [priceRes, tradesRes, ohlcvRes] = await Promise.allSettled([
+  if (primaryPoolAddr) subscribePoolOnWs(primaryPoolAddr);
+  const prelimPrice = Number(topPools?.data?.[0]?.attributes?.base_token_price_usd || 0);
+
+  const [priceRes, tradesRes, ohlcvRes, sellCheckRes] = await Promise.allSettled([
     cgFetch(`/onchain/simple/networks/solana/token_price/${address}?include_market_cap=true&include_24hr_vol=true&include_24hr_price_change=true`, 15_000),
     primaryPoolAddr
       ? cgFetch(`/onchain/networks/solana/pools/${primaryPoolAddr}/trades`, 10_000)
@@ -285,20 +367,22 @@ async function runFullTokenScan(address) {
     primaryPoolAddr
       ? cgFetch(`/onchain/networks/solana/pools/${primaryPoolAddr}/ohlcv/hour?aggregate=1&limit=24`, 60_000)
       : Promise.resolve({ data: null }),
+    checkJupiterSellability(address, prelimPrice, onChainMint?.decimals ?? 6),
   ]);
 
   const priceData = priceRes.status === "fulfilled" ? priceRes.value.data : null;
   const recentTrades = tradesRes.status === "fulfilled" ? tradesRes.value.data : null;
   const ohlcv = ohlcvRes.status === "fulfilled" ? ohlcvRes.value.data : null;
+  const sellCheck = sellCheckRes.status === "fulfilled" ? sellCheckRes.value : null;
 
-  const verdict = computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades });
+  const verdict = computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades, onChainMint, sellCheck });
   const attrs = tokenInfo?.data?.attributes || {};
   const pMap = priceData?.data?.attributes || {};
-  const priceUsd = Number(pMap.token_prices?.[address] || topPools?.data?.[0]?.attributes?.base_token_price_usd || 0);
+  const priceUsd = Number(pMap.token_prices?.[address] || prelimPrice || 0);
   const change24h = Number(pMap.h24_price_change_percentage?.[address] || topPools?.data?.[0]?.attributes?.price_change_percentage?.h24 || 0);
   const vol24h = Number(pMap.h24_volume_usd?.[address] || topPools?.data?.[0]?.attributes?.volume_usd?.h24 || 0);
 
-  const liveTape = (recentTrades?.data || []).slice(0, 12).map((t) => {
+  const restTrades = (recentTrades?.data || []).slice(0, 12).map((t) => {
     const ta = t.attributes || {};
     const volUsd = Number(ta.volume_in_usd || 0);
     return {
@@ -308,8 +392,13 @@ async function runFullTokenScan(address) {
       priceUsd: Number(ta.price_to_in_usd || ta.price_from_in_usd || priceUsd),
       timestamp: ta.block_timestamp || null,
       isWhale: volUsd >= 5_000,
+      source: "rest",
     };
   });
+  const wsCached = primaryPoolAddr ? getWsTradesForPool(primaryPoolAddr) : [];
+  const seenHashes = new Set(wsCached.map((t) => t.txHash));
+  const liveTape = [...wsCached, ...restTrades.filter((t) => !seenHashes.has(t.txHash))].slice(0, 12);
+  const wsInfo = getWsStatus();
 
   return {
     address,
@@ -324,6 +413,16 @@ async function runFullTokenScan(address) {
       websites: attrs.websites || [],
     },
     verdict,
+    sellCheck,
+    onChainMint: onChainMint
+      ? {
+          verifiedOnChain: true,
+          isToken2022: onChainMint.isToken2022,
+          mintAuthorityRenounced: !onChainMint.mintAuthority,
+          freezeAuthorityRenounced: !onChainMint.freezeAuthority,
+        }
+      : null,
+    communityAudits: getCommunityAuditsSummary(address),
     primaryPool: topPools?.data?.[0]?.attributes
       ? {
           address: primaryPoolAddr,
@@ -336,25 +435,53 @@ async function runFullTokenScan(address) {
       : null,
     ohlcv24h: (ohlcv?.data?.attributes?.ohlcv_list || []).slice(0, 24).reverse(),
     liveTape,
+    liveTapeSource: wsInfo.wsConnected && wsCached.length > 0 ? "ws" : "rest",
     attribution: "Data powered by CoinGecko API",
   };
 }
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, extraHeaders = {}) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
+    ...extraHeaders,
   });
   res.end(JSON.stringify(payload));
 }
+
+async function readJsonBody(req, maxBytes = 16_384) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(Object.assign(new Error("Payload too large"), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
+      } catch {
+        reject(Object.assign(new Error("Invalid JSON body"), { status: 400 }));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+const LANDING_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>RugLens — Solana Seeker Pre-Swap Token Security</title><link rel="icon" href="/icon.png"/><style>body{font-family:system-ui,-apple-system,sans-serif;background:#0a0a0a;color:#f5f5f5;max-width:680px;margin:48px auto;padding:0 20px;line-height:1.6}.badge{display:inline-block;background:#064e3b;color:#34d399;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700}a{color:#34d399}</style></head><body><span class="badge">RugLens v${VERSION} · Solana Mobile Seeker</span><h1>Pre-Swap Solana Token Security Scanner</h1><p>Powered by CoinGecko Analyst Onchain REST + WebSocket APIs, on-chain Solana RPC authority verification, Jupiter honeypot sellability checks, and MWA community attestations.</p><p><a href="/api/health">/api/health</a> · <a href="/api/solana/trending">/api/solana/trending</a> · <a href="https://github.com/PRAVIN-952006/ruglens-seeker">GitHub</a></p><p style="font-size:12px;color:#888">Data powered by CoinGecko API</p></body></html>`;
 
 const server = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
     });
     return res.end();
@@ -362,15 +489,36 @@ const server = http.createServer(async (req, res) => {
 
   const url = new URL(req.url || "/", `http://${req.headers.host}`);
 
+  if (url.pathname === "/") {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    return res.end(LANDING_HTML);
+  }
+  if (url.pathname === "/icon.png") {
+    const iconPath = path.join(__dirname, "icon.png");
+    if (fs.existsSync(iconPath)) {
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" });
+      return fs.createReadStream(iconPath).pipe(res);
+    }
+    return sendJson(res, 404, { error: "Icon not found" });
+  }
+
+  if (url.pathname !== "/api/health" && url.pathname !== "/api/solana/health") {
+    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+    if (!checkRateLimit(ip).allowed) {
+      return sendJson(res, 429, { error: "Rate limit exceeded (120 req/min). Please retry shortly." }, { "Retry-After": "15" });
+    }
+  }
+
   try {
-    // Non-blocking health check so uptime monitors never time out on upstream latency
     if (url.pathname === "/api/health" || url.pathname === "/api/solana/health") {
       refreshPingInBackground();
+      const wsInfo = getWsStatus();
       return sendJson(res, 200, {
         ok: true,
         service: "ruglens-coingecko-proxy",
-        version: "1.1.1",
+        version: VERSION,
         coingeckoConnected: Boolean(API_KEY),
+        ...wsInfo,
         cacheWarmed,
         cacheEntries: cache.size,
         maxCacheEntries: MAX_CACHE_ENTRIES,
@@ -379,19 +527,26 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // 1. Full Pre-Swap Token Security & Market Scan + Live Whale Tape
     const scanMatch = url.pathname.match(/^\/api\/solana\/scan\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
     if (scanMatch) {
       const result = await runFullTokenScan(scanMatch[1]);
       return sendJson(res, 200, result);
     }
 
-    // 2. Live Whale Trade Tape for any Solana Pool (fast 8s SWR polling)
+    const sellMatch = url.pathname.match(/^\/api\/solana\/sell-check\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
+    if (sellMatch) {
+      const mint = sellMatch[1];
+      const onChain = await fetchOnChainMintInfo(mint);
+      const sellCheck = await checkJupiterSellability(mint, 0, onChain?.decimals ?? 6);
+      return sendJson(res, 200, { mint, ...sellCheck });
+    }
+
     const tapeMatch = url.pathname.match(/^\/api\/solana\/live-tape\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
     if (tapeMatch) {
       const poolAddress = tapeMatch[1];
+      subscribePoolOnWs(poolAddress);
       const { data, cached } = await cgFetch(`/onchain/networks/solana/pools/${poolAddress}/trades`, 8_000);
-      const trades = (data?.data || []).slice(0, 15).map((t) => {
+      const restTrades = (data?.data || []).slice(0, 15).map((t) => {
         const ta = t.attributes || {};
         const volUsd = Number(ta.volume_in_usd || 0);
         return {
@@ -401,9 +556,62 @@ const server = http.createServer(async (req, res) => {
           priceUsd: Number(ta.price_to_in_usd || ta.price_from_in_usd || 0),
           timestamp: ta.block_timestamp || null,
           isWhale: volUsd >= 5_000,
+          source: "rest",
         };
       });
-      return sendJson(res, 200, { cached, poolAddress, trades, attribution: "Data powered by CoinGecko API" });
+      const wsCached = getWsTradesForPool(poolAddress);
+      const seen = new Set(wsCached.map((t) => t.txHash));
+      const trades = [...wsCached, ...restTrades.filter((t) => !seen.has(t.txHash))].slice(0, 15);
+      const wsInfo = getWsStatus();
+      return sendJson(res, 200, {
+        cached,
+        poolAddress,
+        wsConnected: wsInfo.wsConnected,
+        source: wsInfo.wsConnected && wsCached.length > 0 ? "ws" : "rest",
+        trades,
+        attribution: "Data powered by CoinGecko API",
+      });
+    }
+
+    const sseTradeMatch = url.pathname.match(/^\/api\/solana\/stream\/trades\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
+    if (sseTradeMatch) {
+      return attachTradeSseClient(sseTradeMatch[1], req, res);
+    }
+    if (url.pathname === "/api/solana/stream/new-tokens") {
+      return attachNewTokenSseClient(req, res);
+    }
+
+    const attestGetMatch = url.pathname.match(/^\/api\/solana\/attestations\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
+    if (attestGetMatch && req.method === "GET") {
+      return sendJson(res, 200, getCommunityAuditsSummary(attestGetMatch[1]));
+    }
+    if (url.pathname === "/api/solana/attestations" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const { signature, mint, symbol, score, rating, auditor, isSgt, cluster } = body;
+      if (!signature || typeof signature !== "string" || signature.length < 32 || !isValidSolanaAddress(mint)) {
+        return sendJson(res, 400, { error: "Valid signature and Solana token mint are required." });
+      }
+      const verifiedOnChain = await verifyAttestationOnChain(signature, cluster);
+      const entry = {
+        signature,
+        mint,
+        symbol: String(symbol || "???").slice(0, 16),
+        score: Math.max(0, Math.min(100, Number(score || 0))),
+        rating: ["SAFE", "CAUTION", "HIGH_RISK"].includes(rating) ? rating : "CAUTION",
+        auditor: String(auditor || "Seeker").slice(0, 32),
+        isSgt: Boolean(isSgt),
+        cluster: cluster === "mainnet" || cluster === "mainnet-beta" ? "mainnet" : "devnet",
+        verifiedOnChain,
+        createdAt: new Date().toISOString(),
+      };
+      const summary = addVerifiedAttestation(entry);
+      return sendJson(res, 201, { entry, summary });
+    }
+
+    const walletMatch = url.pathname.match(/^\/api\/solana\/wallet-holdings\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
+    if (walletMatch) {
+      const holdings = await fetchWalletHoldingsOnChain(walletMatch[1]);
+      return sendJson(res, 200, { wallet: walletMatch[1], holdings });
     }
 
     // 3. Connected-Wallet Portfolio Rug Audit (batch live CoinGecko pricing + safety scoring)
@@ -575,19 +783,20 @@ const server = http.createServer(async (req, res) => {
 async function warmStartupCache() {
   if (!API_KEY) return;
   refreshPingInBackground();
+  initCoinGeckoWebSocket(API_KEY);
   try {
     await Promise.allSettled([
       cgFetch("/onchain/networks/solana/trending_pools?page=1", 30_000),
       cgFetch("/onchain/pools/megafilter?networks=solana&sort=pool_created_at_desc&reserve_in_usd_min=15000&page=1", 30_000),
       runFullTokenScan("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"),
-      runFullTokenScan("So11111111111111111111111111111111111111112"),
+      runFullTokenScan(WRAPPED_SOL_MINT),
     ]);
     cacheWarmed = true;
-    console.log(`[RugLens Proxy v1.1.0] startup cache warmed (${cache.size} entries)`);
+    console.log(`[RugLens Proxy v${VERSION}] startup cache warmed (${cache.size} entries)`);
   } catch {}
 }
 
 server.listen(PORT, () => {
-  console.log(`[RugLens Proxy v1.1.0] listening on http://localhost:${PORT} (CoinGecko key loaded: ${Boolean(API_KEY)})`);
+  console.log(`[RugLens Proxy v${VERSION}] listening on http://localhost:${PORT} (CoinGecko key loaded: ${Boolean(API_KEY)})`);
   warmStartupCache();
 });

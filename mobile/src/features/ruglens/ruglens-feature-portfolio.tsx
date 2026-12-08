@@ -54,7 +54,7 @@ export function RuglensFeaturePortfolio() {
         return { audit, source: 'demo-manual', holdingCount: audit.holdings.length }
       }
 
-      const { holdings, rpcError } = await fetchMainnetWalletHoldings(account.address)
+      const { holdings, rpcError } = await fetchMainnetWalletHoldings(account.address, proxyUrl)
       if (holdings.length > 0) {
         const audit = await fetchPortfolioAudit(proxyUrl, holdings)
         if (audit.holdings.length > 0) {
