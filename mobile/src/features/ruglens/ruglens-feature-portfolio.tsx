@@ -25,7 +25,7 @@ import {
 
 interface PortfolioAuditViewResult {
   audit: PortfolioAuditResponse
-  source: 'live-wallet' | 'demo-empty-wallet' | 'demo-disconnected' | 'demo-manual'
+  source: 'live-wallet' | 'demo-empty-wallet' | 'demo-rpc-limited' | 'demo-disconnected' | 'demo-manual'
   holdingCount: number
 }
 
@@ -54,7 +54,7 @@ export function RuglensFeaturePortfolio() {
         return { audit, source: 'demo-manual', holdingCount: audit.holdings.length }
       }
 
-      const { holdings } = await fetchMainnetWalletHoldings(account.address)
+      const { holdings, rpcError } = await fetchMainnetWalletHoldings(account.address)
       if (holdings.length > 0) {
         const audit = await fetchPortfolioAudit(proxyUrl, holdings)
         if (audit.holdings.length > 0) {
@@ -63,7 +63,11 @@ export function RuglensFeaturePortfolio() {
       }
 
       const demo = await fetchDemoPortfolioAudit(proxyUrl)
-      return { audit: demo, source: 'demo-empty-wallet', holdingCount: 0 }
+      return {
+        audit: demo,
+        source: rpcError ? 'demo-rpc-limited' : 'demo-empty-wallet',
+        holdingCount: 0,
+      }
     },
   })
 
@@ -79,6 +83,12 @@ export function RuglensFeaturePortfolio() {
           text: 'text-emerald-700 dark:text-emerald-300',
           label: `Live Mainnet Wallet (${auditQuery.data.holdingCount} SPL tokens)`,
         }
+      : auditQuery.data?.source === 'demo-rpc-limited'
+        ? {
+            bg: 'bg-amber-500/15',
+            text: 'text-amber-700 dark:text-amber-300',
+            label: 'Mainnet RPC rate-limited · Showing Sample Wallet',
+          }
       : auditQuery.data?.source === 'demo-empty-wallet'
         ? {
             bg: 'bg-amber-500/15',

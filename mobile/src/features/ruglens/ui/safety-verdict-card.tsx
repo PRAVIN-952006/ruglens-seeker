@@ -251,7 +251,7 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
       {/* Required CoinGecko API Attribution */}
       <View className="flex-row items-center justify-between border-t border-neutral-200 pt-2.5 dark:border-neutral-800">
         <Text className="text-[11px] font-medium text-neutral-500">{data.attribution}</Text>
-        <Text className="text-[11px] text-neutral-400">RugLens v1.1.0</Text>
+        <Text className="text-[11px] text-neutral-400">RugLens v1.1.1</Text>
       </View>
     </View>
   )

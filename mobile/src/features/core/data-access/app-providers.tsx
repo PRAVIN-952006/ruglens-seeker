@@ -22,6 +22,7 @@ import {
   $proxyUrl,
   $selectedScanAddress,
   $watchlist,
+  upsertWatchlist,
 } from '@/features/ruglens/data-access/watchlist-store'
 
 const identity: AppIdentity = { name: 'RugLens', uri: 'https://ruglens.app' }
@@ -63,6 +64,12 @@ function AppWalletProviders({ children }: PropsWithChildren) {
               title: `RugLens Alert: ${item.symbol} dropped -${drop} pts`,
               body: `Safety score fell from ${item.lastScore} to ${live.verdict.score}/100 (${live.verdict.rating}). Tap to review.`,
               address: item.address,
+            })
+            upsertWatchlist({
+              ...item,
+              lastScore: live.verdict.score,
+              lastRating: live.verdict.rating,
+              lastPriceUsd: live.token.priceUsd,
             })
           }
         })

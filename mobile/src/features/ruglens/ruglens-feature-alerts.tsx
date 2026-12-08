@@ -161,7 +161,7 @@ export function RuglensFeatureAlerts() {
             }}
           >
             <Text className="text-center text-[11px] text-neutral-500">
-              RugLens v1.1.0 · Data powered by CoinGecko API
+              RugLens v1.1.1 · Data powered by CoinGecko API
             </Text>
           </Pressable>
         </View>

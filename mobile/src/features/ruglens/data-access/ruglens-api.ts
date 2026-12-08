@@ -164,7 +164,7 @@ export function fetchPortfolioAudit(
   items: WalletTokenBalance[]
 ): Promise<PortfolioAuditResponse> {
   const encoded = items
-    .slice(0, 8)
+    .slice(0, 20)
     .map((x) => `${x.address}:${x.balance}`)
     .join(',')
   return fetchBackendJson<PortfolioAuditResponse>(
@@ -250,6 +250,10 @@ export async function fetchMainnetWalletHoldings(
       }
     }
 
+    if (balRes.status === 'rejected' && splRes.status === 'rejected' && t22Res.status === 'rejected') {
+      return { holdings: [], rpcError: 'Solana Mainnet RPC rate-limited' }
+    }
+
     ingestAccounts(splRes)
     ingestAccounts(t22Res)
 
@@ -260,7 +264,7 @@ export async function fetchMainnetWalletHoldings(
         if (b.address === WRAPPED_SOL_MINT) return 1
         return b.balance - a.balance
       })
-      .slice(0, 8)
+      .slice(0, 20)
 
     return { holdings, rpcError: null }
   } catch (e) {

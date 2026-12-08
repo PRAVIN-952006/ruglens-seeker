@@ -8,14 +8,14 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "blockedPermissions": [
-        "android.permission.SYSTEM_ALERT_WINDOW"
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO"
       ],
       "package": "com.ruglens.seeker",
-      "versionCode": 2,
+      "versionCode": 3,
       "predictiveBackGestureEnabled": false,
       "permissions": [
-        "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.CAMERA"
       ]
     },
     "experiments": {
@@ -50,7 +50,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "RugLens uses your camera locally to scan Solana token mint QR codes."
+          "cameraPermission": "RugLens uses your camera locally to scan Solana token mint QR codes.",
+          "recordAudioAndroid": false
         }
       ],
       "expo-notifications",
@@ -59,7 +60,7 @@
     ],
     "scheme": "ruglens",
     "slug": "ruglens",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "userInterfaceStyle": "automatic",
     "web": {
       "favicon": "./assets/images/favicon.png",

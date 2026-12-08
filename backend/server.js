@@ -55,6 +55,7 @@ async function fetchUpstream(endpoint, ttl = FRESH_TTL_MS) {
         accept: "application/json",
         "x-cg-pro-api-key": API_KEY,
       },
+      signal: AbortSignal.timeout(12_000),
     });
     if (!res.ok) {
       const text = await res.text();
@@ -259,8 +260,17 @@ async function runFullTokenScan(address) {
   const hasTokenMeta = Boolean(tokenInfo?.data?.attributes?.symbol || tokenInfo?.data?.attributes?.name);
   const hasPools = Boolean(topPools?.data && topPools.data.length > 0);
   if (!hasTokenMeta && !hasPools) {
+    // DexScreener URL fallback: resolve LP pool address -> base token mint
+    try {
+      const poolLookup = await cgFetch(`/onchain/networks/solana/pools/${address}`, 30_000);
+      const baseId = poolLookup?.data?.data?.relationships?.base_token?.data?.id || "";
+      const baseMint = baseId.replace(/^solana_/, "");
+      if (baseMint && baseMint !== address && isValidSolanaAddress(baseMint)) {
+        return await runFullTokenScan(baseMint);
+      }
+    } catch {}
     const err = new Error(
-      "Token not found on Solana Mainnet DEXs. Verify this is a valid Mainnet SPL mint address (not a wallet or Devnet mint)."
+      "Token not found on Solana Mainnet DEXs. Verify this is a valid Mainnet SPL mint or DEX pool address."
     );
     err.status = 404;
     throw err;
@@ -359,7 +369,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         service: "ruglens-coingecko-proxy",
-        version: "1.1.0",
+        version: "1.1.1",
         coingeckoConnected: Boolean(API_KEY),
         cacheWarmed,
         cacheEntries: cache.size,
@@ -419,13 +429,30 @@ const server = http.createServer(async (req, res) => {
           }
         } catch {}
       } else {
-        const rawItems = (url.searchParams.get("items") || "").split(",").filter(Boolean).slice(0, 8);
+        const rawItems = (url.searchParams.get("items") || "").split(",").filter(Boolean).slice(0, 20);
         for (const item of rawItems) {
           const [addr, balStr] = item.split(":");
           const bal = Number(balStr || 0);
           if (isValidSolanaAddress(addr) && Number.isFinite(bal) && bal > 0) {
             pairs.push({ address: addr, balance: bal });
           }
+        }
+        // Price-rank up to 20 mints in 1 CoinGecko call so dust spam never bumps real USD holdings
+        if (pairs.length > 6) {
+          try {
+            const addrList = pairs.map((p) => p.address).join(",");
+            const { data: priceResp } = await cgFetch(
+              `/onchain/simple/networks/solana/token_price/${addrList}`,
+              20_000
+            );
+            const pMap = priceResp?.data?.attributes?.token_prices || {};
+            pairs.sort((a, b) => {
+              const va = Number(pMap[a.address] || 0) * a.balance;
+              const vb = Number(pMap[b.address] || 0) * b.balance;
+              return vb - va;
+            });
+          } catch {}
+          pairs = pairs.slice(0, 6);
         }
       }
 
