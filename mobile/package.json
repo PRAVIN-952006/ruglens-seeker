@@ -5,7 +5,7 @@
     "android:build": "expo prebuild -p android",
     "build": "tsc --noEmit && npm run android:build",
     "ci": "tsc --noEmit && npm run lint:check && npm run format:check && npm run android:build",
-    "dev": "expo start --clear --dev-client --reset-cache",
+    "dev": "expo start --clear",
     "doctor": "npx -y expo-doctor@latest",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -44,7 +44,6 @@
     "expo-camera": "~58.0.14",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.13",
-
     "expo-font": "~58.0.10",
     "expo-linking": "~58.0.14",
     "expo-notifications": "~58.1.11",

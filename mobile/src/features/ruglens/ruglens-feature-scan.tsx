@@ -34,14 +34,16 @@ export function RuglensFeatureScan() {
   const watchlist = useStore($watchlist)
 
   const [input, setInput] = useState(activeAddress)
+  const [syncedAddress, setSyncedAddress] = useState(activeAddress)
   const [inputError, setInputError] = useState<string | null>(null)
   const [qrOpen, setQrOpen] = useState(false)
-  const [slowWarmup, setSlowWarmup] = useState(false)
+  const [slowWarmupAddr, setSlowWarmupAddr] = useState<string | null>(null)
 
-  useEffect(() => {
+  if (syncedAddress !== activeAddress) {
+    setSyncedAddress(activeAddress)
     setInput(activeAddress)
     setInputError(null)
-  }, [activeAddress])
+  }
 
   const scanQuery = useQuery({
     queryKey: ['ruglens-scan', proxyUrl, activeAddress],
@@ -53,13 +55,12 @@ export function RuglensFeatureScan() {
   })
 
   useEffect(() => {
-    if (!scanQuery.isLoading) {
-      setSlowWarmup(false)
-      return
-    }
-    const timer = setTimeout(() => setSlowWarmup(true), 4_000)
+    if (!scanQuery.isLoading) return
+    const timer = setTimeout(() => setSlowWarmupAddr(activeAddress), 4_000)
     return () => clearTimeout(timer)
-  }, [scanQuery.isLoading])
+  }, [scanQuery.isLoading, activeAddress])
+
+  const slowWarmup = scanQuery.isLoading && slowWarmupAddr === activeAddress
 
   function handleScanSubmit(rawValue?: string) {
     const addr = extractSolanaAddress(rawValue ?? input)
@@ -201,6 +202,7 @@ export function RuglensFeatureScan() {
 
         {scanQuery.data && (
           <SafetyVerdictCard
+            key={scanQuery.data.address}
             data={scanQuery.data}
             isSaved={isSaved}
             onToggleSave={() => {

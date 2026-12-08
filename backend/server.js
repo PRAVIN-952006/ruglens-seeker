@@ -591,7 +591,16 @@ const server = http.createServer(async (req, res) => {
       if (!signature || typeof signature !== "string" || signature.length < 32 || !isValidSolanaAddress(mint)) {
         return sendJson(res, 400, { error: "Valid signature and Solana token mint are required." });
       }
-      const verifiedOnChain = await verifyAttestationOnChain(signature, cluster);
+      let verifiedOnChain = await verifyAttestationOnChain(signature, cluster);
+      if (!verifiedOnChain) {
+        await new Promise((r) => setTimeout(r, 1_500));
+        verifiedOnChain = await verifyAttestationOnChain(signature, cluster);
+      }
+      if (!verifiedOnChain) {
+        return sendJson(res, 422, {
+          error: "Transaction signature could not be verified on Solana RPC yet. Please retry once confirmed.",
+        });
+      }
       const entry = {
         signature,
         mint,

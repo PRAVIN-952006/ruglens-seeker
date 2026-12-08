@@ -2,6 +2,7 @@ import * as Notifications from 'expo-notifications'
 import { Platform } from 'react-native'
 
 const GUARDIAN_CHANNEL_ID = 'ruglens-guardian'
+const ANDROID_IMPORTANCE_MAX = 5
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -17,7 +18,7 @@ export async function ensureGuardianNotificationChannel(): Promise<boolean> {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(GUARDIAN_CHANNEL_ID, {
       name: 'RugLens Guardian Alerts',
-      importance: Notifications.AndroidImportance.MAX,
+      importance: ANDROID_IMPORTANCE_MAX,
       vibrationPattern: [0, 180, 90, 180, 90, 240],
       lightColor: '#EF4444',
     })

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
@@ -78,7 +78,20 @@ export function RuglensFeatureRadar() {
           ))}
         </View>
 
-        <ScrollView className="flex-1" contentContainerClassName="gap-2.5 pb-10" showsVerticalScrollIndicator={false}>
+        <ScrollView
+          className="flex-1"
+          contentContainerClassName="gap-2.5 pb-10"
+          refreshControl={
+            mode !== 'watchlist' ? (
+              <RefreshControl
+                onRefresh={() => void activeQuery.refetch()}
+                refreshing={activeQuery.isRefetching}
+                tintColor="#10B981"
+              />
+            ) : undefined
+          }
+          showsVerticalScrollIndicator={false}
+        >
           {mode === 'watchlist' ? (
             watchlist.length === 0 ? (
               <View className="items-center gap-2 rounded-2xl border border-neutral-200 bg-white p-8 dark:border-neutral-800 dark:bg-neutral-950">
@@ -117,10 +130,16 @@ export function RuglensFeatureRadar() {
               <Text className="text-xs text-neutral-500">Loading live Solana pools from CoinGecko Analyst API...</Text>
             </View>
           ) : activeQuery.isError ? (
-            <View className="rounded-2xl border border-red-300 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40">
+            <View className="gap-2.5 rounded-2xl border border-red-300 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40">
               <Text className="text-xs text-red-600 dark:text-red-400">
                 {activeQuery.error instanceof Error ? activeQuery.error.message : 'Unable to load pools'}
               </Text>
+              <Pressable
+                className="self-start rounded-lg bg-red-600 px-3 py-1.5"
+                onPress={() => void activeQuery.refetch()}
+              >
+                <Text className="text-xs font-bold text-white">Retry</Text>
+              </Pressable>
             </View>
           ) : (
             <>

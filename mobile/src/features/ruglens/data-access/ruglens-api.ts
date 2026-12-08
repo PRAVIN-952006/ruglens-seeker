@@ -105,7 +105,7 @@ export interface RadarResponse {
 
 export const DEFAULT_PROXY_URL = 'https://ruglens-seeker-ko4k.onrender.com'
 
-export const SOLANA_QUICK_PRESETS: Array<{ symbol: string; name: string; address: string }> = [
+export const SOLANA_QUICK_PRESETS: { symbol: string; name: string; address: string }[] = [
   { symbol: 'SOL', name: 'Wrapped SOL', address: 'So11111111111111111111111111111111111111112' },
   { symbol: 'JUP', name: 'Jupiter', address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' },
   { symbol: 'BONK', name: 'Bonk', address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
@@ -373,7 +373,7 @@ export async function fetchMainnetWalletHoldings(
 
     const ingestAccounts = (res: PromiseSettledResult<unknown>) => {
       if (res.status !== 'fulfilled') return
-      const list = ((res.value as { value?: unknown[] })?.value || []) as Array<{
+      const list = ((res.value as { value?: unknown[] })?.value || []) as {
         account?: {
           data?: {
             parsed?: {
@@ -384,7 +384,7 @@ export async function fetchMainnetWalletHoldings(
             }
           }
         }
-      }>
+      }[]
       for (const acc of list) {
         const info = acc.account?.data?.parsed?.info
         const mint = info?.mint

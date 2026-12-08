@@ -30,16 +30,11 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
   const proxyUrl = useStore($proxyUrl)
   const [attestSig, setAttestSig] = useState<string | null>(null)
   const [attestError, setAttestError] = useState<string | null>(null)
-  const [audits, setAudits] = useState<CommunityAuditsSummary | null>(data.communityAudits || null)
+  const [postedAudits, setPostedAudits] = useState<CommunityAuditsSummary | null>(null)
+  const audits = postedAudits ?? data.communityAudits ?? null
 
   const { verdict, token, primaryPool, sellCheck } = data
   const hasSgt = Boolean(seeker.data?.hasSgt) || judgePreviewSgt
-
-  useEffect(() => {
-    setAttestSig(null)
-    setAttestError(null)
-    setAudits(data.communityAudits || null)
-  }, [data.address, data.communityAudits])
 
   useEffect(() => {
     if (verdict.rating === 'HIGH_RISK') {
@@ -94,7 +89,7 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
           isSgt: hasSgt,
           cluster: clusterLabel,
         })
-        if (resp?.summary) setAudits(resp.summary)
+        if (resp?.summary) setPostedAudits(resp.summary)
       } catch {
         // On-chain tx already succeeded; Explorer link remains clickable
       }
@@ -290,6 +285,9 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
                       <Text className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 dark:text-amber-300">
                         SGT
                       </Text>
+                    )}
+                    {item.verifiedOnChain && (
+                      <Ionicons color="#10B981" name="checkmark-circle" size={13} />
                     )}
                     <Text className="text-[11px] text-neutral-500">{item.score}/100</Text>
                   </View>
