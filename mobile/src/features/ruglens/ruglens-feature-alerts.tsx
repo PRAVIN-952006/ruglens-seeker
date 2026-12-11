@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Pressable, ScrollView, Text, TextInput, Vibration, View } from 'react-native'
+import { CoinGeckoAttribution } from '@/features/ruglens/ui/coingecko-attribution'
 import { useStore } from '@nanostores/react'
 import { useRouter } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -230,16 +231,13 @@ export function RuglensFeatureAlerts() {
             </View>
           )}
 
-          <Pressable
+          <CoinGeckoAttribution
             onLongPress={() => {
               setServerDraft(proxyUrl)
               setShowDevServer((v) => !v)
             }}
-          >
-            <Text className="text-center text-[11px] text-neutral-500">
-              RugLens v1.2.0 · Data powered by CoinGecko API
-            </Text>
-          </Pressable>
+            showVersion
+          />
         </View>
       </ScrollView>
     </ShellUiPage>

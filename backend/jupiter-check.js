@@ -3,19 +3,30 @@ import { WRAPPED_SOL_MINT } from "./solana-rpc.js";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const quoteCache = new Map();
 
+export function computeRawSellAmount(priceUsd = 0, decimals = 6, simulatedUsd = 100) {
+  const safeDecimals = Math.max(0, Math.min(Number(decimals) || 6, 9));
+  const scale = 10n ** BigInt(safeDecimals);
+  if (priceUsd > 0 && Number.isFinite(priceUsd)) {
+    const tokensForTarget = simulatedUsd / priceUsd;
+    if (!Number.isFinite(tokensForTarget) || tokensForTarget <= 0) return "1";
+    // Compute in integer micro-units to avoid scientific notation (e.g. "1e+20") in query strings
+    const wholeTokens = Math.floor(tokensForTarget);
+    const fracTokens = tokensForTarget - wholeTokens;
+    const wholeRaw = BigInt(Math.min(wholeTokens, Number.MAX_SAFE_INTEGER)) * scale;
+    const fracRaw = BigInt(Math.floor(fracTokens * Number(scale)));
+    const total = wholeRaw + fracRaw;
+    return (total > 0n ? total : 1n).toString();
+  }
+  return (10n ** BigInt(Math.min(safeDecimals, 6))).toString();
+}
+
 export async function checkJupiterSellability(mintAddress, priceUsd = 0, decimals = 6) {
   const hit = quoteCache.get(mintAddress);
   if (hit && Date.now() < hit.expiresAt) return hit.data;
 
   const outputMint = mintAddress === USDC_MINT ? WRAPPED_SOL_MINT : USDC_MINT;
   const simulatedUsd = 100;
-  let rawAmount;
-  if (priceUsd > 0 && Number.isFinite(priceUsd)) {
-    const tokensFor100 = simulatedUsd / priceUsd;
-    rawAmount = Math.max(1, Math.floor(tokensFor100 * 10 ** Math.min(decimals, 9)));
-  } else {
-    rawAmount = Math.max(1, 10 ** Math.min(decimals, 6));
-  }
+  const rawAmount = computeRawSellAmount(priceUsd, decimals, simulatedUsd);
 
   const quoteEndpoints = [
     `https://lite-api.jup.ag/swap/v1/quote?inputMint=${mintAddress}&outputMint=${outputMint}&amount=${rawAmount}&slippageBps=500`,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Linking, Pressable, Text, Vibration, View } from 'react-native'
+import { Linking, Pressable, Share, Text, Vibration, View } from 'react-native'
 import { useStore } from '@nanostores/react'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMobileWallet } from '@wallet-ui/react-native-kit'
@@ -13,6 +13,7 @@ import {
   type TokenScanResponse,
 } from '@/features/ruglens/data-access/ruglens-api'
 import { $judgePreviewSgt, $proxyUrl } from '@/features/ruglens/data-access/watchlist-store'
+import { CoinGeckoAttribution } from '@/features/ruglens/ui/coingecko-attribution'
 import { SparklineChart } from '@/features/ruglens/ui/sparkline-chart'
 import { LiveWhaleTape } from '@/features/ruglens/ui/live-whale-tape'
 
@@ -29,12 +30,14 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
   const judgePreviewSgt = useStore($judgePreviewSgt)
   const proxyUrl = useStore($proxyUrl)
   const [attestSig, setAttestSig] = useState<string | null>(null)
+  const [attestInfo, setAttestInfo] = useState<string | null>(null)
   const [attestError, setAttestError] = useState<string | null>(null)
   const [postedAudits, setPostedAudits] = useState<CommunityAuditsSummary | null>(null)
   const audits = postedAudits ?? data.communityAudits ?? null
 
   const { verdict, token, primaryPool, sellCheck } = data
-  const hasSgt = Boolean(seeker.data?.hasSgt) || judgePreviewSgt
+  const verifiedOnChainSgt = Boolean(seeker.data?.hasSgt)
+  const hasSgt = verifiedOnChainSgt || judgePreviewSgt
 
   useEffect(() => {
     if (verdict.rating === 'HIGH_RISK') {
@@ -65,37 +68,60 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
 
   async function handleOnChainAttest() {
     setAttestError(null)
+    setAttestInfo(null)
     setAttestSig(null)
-    try {
-      if (!account) {
+    if (!account) {
+      try {
         await connect()
-        return
+        setAttestInfo('MWA wallet connected. Tap Attest On-Chain again to sign and publish.')
+      } catch (e) {
+        setAttestError(e instanceof Error ? e.message : 'Wallet connection cancelled')
       }
+      return
+    }
+    try {
       const auditor = seeker.data?.skrDomain || account.address.slice(0, 8)
-      const sgtTag = hasSgt ? '|SGT' : ''
+      const sgtTag = verifiedOnChainSgt ? '|SGT' : ''
       const memo = `RugLens|v1.2|auditor:${auditor}${sgtTag}|${token.symbol}|${verdict.score}/100|${verdict.rating}|${data.address.slice(0, 12)}`
       const sig = String(await memoMutation.mutateAsync(memo))
       setAttestSig(sig)
 
-      // Publish verified on-chain attestation to Seeker Community Audits feed
+      // Publish verified on-chain attestation to Seeker Community Audits feed (with 1 RPC propagation retry)
+      const payload = {
+        signature: sig,
+        mint: data.address,
+        symbol: token.symbol,
+        score: verdict.score,
+        rating: verdict.rating,
+        auditor,
+        isSgt: verifiedOnChainSgt,
+        cluster: clusterLabel,
+      }
       try {
-        const resp = await postVerifiedAttestation(proxyUrl, {
-          signature: sig,
-          mint: data.address,
-          symbol: token.symbol,
-          score: verdict.score,
-          rating: verdict.rating,
-          auditor,
-          isSgt: hasSgt,
-          cluster: clusterLabel,
-        })
+        const resp = await postVerifiedAttestation(proxyUrl, payload)
         if (resp?.summary) setPostedAudits(resp.summary)
       } catch {
-        // On-chain tx already succeeded; Explorer link remains clickable
+        await new Promise((r) => setTimeout(r, 2_000))
+        try {
+          const retryResp = await postVerifiedAttestation(proxyUrl, payload)
+          if (retryResp?.summary) setPostedAudits(retryResp.summary)
+        } catch {
+          setAttestInfo('On-chain Memo confirmed! Community feed indexing will sync shortly.')
+        }
       }
     } catch (e) {
       setAttestError(e instanceof Error ? e.message : 'Wallet signing cancelled')
     }
+  }
+
+  async function handleShareVerdict() {
+    const topFlags = verdict.flags
+      .slice(0, 3)
+      .map((f) => `• [${f.level}] ${f.label}`)
+      .join('\n')
+    const sellLine = sellCheck?.status ? `Jupiter Sell Check: ${sellCheck.status}` : ''
+    const msg = `RugLens Pre-Swap Audit: ${token.name} (${token.symbol})\nScore: ${verdict.score}/100 (${verdict.rating}) · Price: ${formatUsdCompact(token.priceUsd)}\nTop Pool Liq: ${formatUsdCompact(verdict.reserveUsd)}${sellLine ? ` · ${sellLine}` : ''}\n${topFlags}\nMint: ${data.address}\nData powered by CoinGecko API`
+    await Share.share({ message: msg }).catch(() => {})
   }
 
   function handleJupiterAction() {
@@ -157,6 +183,13 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
               {seeker.data.skrDomain}
             </Text>
           )}
+          <Pressable
+            accessibilityLabel="Share safety verdict"
+            className="rounded-full bg-neutral-100 p-1.5 dark:bg-neutral-900"
+            onPress={() => void handleShareVerdict()}
+          >
+            <Ionicons color="#10B981" name="share-social-outline" size={14} />
+          </Pressable>
         </View>
       </View>
 
@@ -363,13 +396,11 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
           </View>
         </Pressable>
       )}
+      {attestInfo && <Text className="text-xs font-medium text-emerald-600 dark:text-emerald-400">{attestInfo}</Text>}
       {attestError && <Text className="text-xs font-medium text-red-600 dark:text-red-400">{attestError}</Text>}
 
       {/* Required CoinGecko API Attribution */}
-      <View className="flex-row items-center justify-between border-t border-neutral-200 pt-2.5 dark:border-neutral-800">
-        <Text className="text-[11px] font-medium text-neutral-500">{data.attribution}</Text>
-        <Text className="text-[11px] text-neutral-400">RugLens v1.2.0</Text>
-      </View>
+      <CoinGeckoAttribution label={data.attribution} showVersion />
     </View>
   )
 }

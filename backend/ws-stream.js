@@ -66,7 +66,7 @@ export function subscribePoolOnWs(poolAddress) {
       command: "message",
       identifier: JSON.stringify({ channel: "OnchainTrade" }),
       data: JSON.stringify({
-        "network_id:pool_addresses": [`solana:${poolAddress}`],
+        "network_id:pool_addresses": Array.from(wsSubscribedPools).map((p) => `solana:${p}`),
         action: "set_pools",
       }),
     });

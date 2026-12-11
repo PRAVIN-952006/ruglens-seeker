@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
   fetchOnChainMintInfo,
   fetchWalletHoldingsOnChain,
+  normalizeCluster,
   verifyAttestationOnChain,
   WRAPPED_SOL_MINT,
 } from "./solana-rpc.js";
@@ -152,7 +153,7 @@ function refreshPingInBackground() {
     });
 }
 
-function isValidSolanaAddress(addr) {
+export function isValidSolanaAddress(addr) {
   return typeof addr === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr);
 }
 
@@ -162,7 +163,7 @@ function isRenouncedAuthority(val) {
   return norm === "no" || norm === "renounced" || norm === "none" || norm === "false";
 }
 
-function computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades, onChainMint, sellCheck }) {
+export function computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades, onChainMint, sellCheck }) {
   const attrs = tokenInfo?.data?.attributes || {};
   const flags = [];
   let score = 100;
@@ -609,7 +610,7 @@ const server = http.createServer(async (req, res) => {
         rating: ["SAFE", "CAUTION", "HIGH_RISK"].includes(rating) ? rating : "CAUTION",
         auditor: String(auditor || "Seeker").slice(0, 32),
         isSgt: Boolean(isSgt),
-        cluster: cluster === "mainnet" || cluster === "mainnet-beta" ? "mainnet" : "devnet",
+        cluster: normalizeCluster(cluster),
         verifiedOnChain,
         createdAt: new Date().toISOString(),
       };
@@ -805,7 +806,10 @@ async function warmStartupCache() {
   } catch {}
 }
 
-server.listen(PORT, () => {
-  console.log(`[RugLens Proxy v${VERSION}] listening on http://localhost:${PORT} (CoinGecko key loaded: ${Boolean(API_KEY)})`);
-  warmStartupCache();
-});
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMainModule) {
+  server.listen(PORT, () => {
+    console.log(`[RugLens Proxy v${VERSION}] listening on http://localhost:${PORT} (CoinGecko key loaded: ${Boolean(API_KEY)})`);
+    warmStartupCache();
+  });
+}

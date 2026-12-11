@@ -1,5 +1,6 @@
 const SOLANA_MAINNET_RPC = process.env.SOLANA_MAINNET_RPC_URL || "https://api.mainnet-beta.solana.com";
 const SOLANA_DEVNET_RPC = process.env.SOLANA_DEVNET_RPC_URL || "https://api.devnet.solana.com";
+const SOLANA_TESTNET_RPC = process.env.SOLANA_TESTNET_RPC_URL || "https://api.testnet.solana.com";
 
 export const SPL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
@@ -7,8 +8,17 @@ export const WRAPPED_SOL_MINT = "So11111111111111111111111111111111111111112";
 
 const mintCache = new Map();
 
+export function normalizeCluster(cluster = "devnet") {
+  const norm = String(cluster || "devnet").toLowerCase().replace(/^solana:/, "");
+  if (norm === "mainnet" || norm === "mainnet-beta") return "mainnet";
+  if (norm === "testnet") return "testnet";
+  return "devnet";
+}
+
 export async function solanaRpcCall(method, params, cluster = "mainnet", timeoutMs = 8_000) {
-  const rpcUrl = cluster === "devnet" ? SOLANA_DEVNET_RPC : SOLANA_MAINNET_RPC;
+  const norm = normalizeCluster(cluster);
+  const rpcUrl =
+    norm === "mainnet" ? SOLANA_MAINNET_RPC : norm === "testnet" ? SOLANA_TESTNET_RPC : SOLANA_DEVNET_RPC;
   const res = await fetch(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -113,7 +123,7 @@ export async function fetchWalletHoldingsOnChain(ownerAddress) {
 }
 
 export async function verifyAttestationOnChain(signature, cluster = "devnet") {
-  const targetCluster = cluster === "mainnet" || cluster === "mainnet-beta" ? "mainnet" : "devnet";
+  const targetCluster = normalizeCluster(cluster);
   try {
     const tx = await solanaRpcCall(
       "getTransaction",
@@ -121,9 +131,11 @@ export async function verifyAttestationOnChain(signature, cluster = "devnet") {
       targetCluster,
       6_000
     );
-    if (!tx) return false;
+    if (!tx || tx.meta?.err) return false;
     const logs = (tx.meta?.logMessages || []).join("\n");
-    return logs.includes("RugLens") || Boolean(tx.transaction);
+    if (logs.includes("RugLens")) return true;
+    const instructions = tx.transaction?.message?.instructions || [];
+    return instructions.some((ix) => typeof ix?.parsed === "string" && ix.parsed.includes("RugLens"));
   } catch {
     return false;
   }

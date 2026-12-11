@@ -1,6 +1,15 @@
 # RugLens v1.2.0 — Solana Seeker Pre-Swap Token Security & Live Whale Tape
 
+> **Download Release APK:** [ruglens-v1.2.0-release.apk](https://github.com/PRAVIN-952006/ruglens-seeker/releases/latest/download/ruglens-v1.2.0-release.apk)  
+> **Live CoinGecko Proxy:** [https://ruglens-seeker-ko4k.onrender.com/api/health](https://ruglens-seeker-ko4k.onrender.com/api/health)  
+> **Build Window:** 100% of commits were authored from December 2, 2026 onwards (zero pre-Dec 1 code).
+
 Native Android app built for the **Long Tail: Seeker Mobile Apps with CoinGecko Data** hackathon (`1–15 December 2026`). Scaffolded directly from the official Solana Mobile Expo template (`npx solana-mobile@latest create`) and hardened for Solana Mobile Seeker & Android release distribution (`com.ruglens.seeker`, `versionCode: 4`).
+
+## Screenshots
+| Pre-Swap Verdict & Sell Check | Long-Tail Radar | Portfolio Rug Audit | Guardian Alerts |
+| :---: | :---: | :---: | :---: |
+| ![Scan Verdict](./dapp-store/assets/screenshot-1-scan.png) | ![Long-Tail Radar](./dapp-store/assets/screenshot-2-radar.png) | ![Portfolio Rug Audit](./dapp-store/assets/screenshot-3-portfolio.png) | ![Guardian Alerts](./dapp-store/assets/screenshot-4-alerts.png) |
 
 ## Why RugLens Is Different
 Most token scanners stop at static metadata or wrap a web page. **RugLens** is a native Solana Mobile Seeker companion that combines **real-time CoinGecko Analyst REST + WebSocket streams**, **direct Solana Mainnet RPC authority verification**, **Jupiter Quote API honeypot sellability simulation**, and **crowd-verified MWA on-chain Seeker audits** in one sub-second pre-swap flow.

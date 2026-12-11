@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
+import { CoinGeckoAttribution } from '@/features/ruglens/ui/coingecko-attribution'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
@@ -174,11 +175,11 @@ export function RuglensFeatureRadar() {
                   </View>
                 </Pressable>
               ))}
-              <Text className="pt-1 text-center text-[11px] text-neutral-500">
-                {activeQuery.data?.attribution || 'Data powered by CoinGecko API'}
-              </Text>
             </>
           )}
+          <View className="pt-1">
+            <CoinGeckoAttribution label={activeQuery.data?.attribution || 'Data powered by CoinGecko API'} />
+          </View>
         </ScrollView>
       </View>
     </ShellUiPage>

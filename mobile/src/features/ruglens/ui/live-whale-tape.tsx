@@ -25,8 +25,8 @@ export function LiveWhaleTape({
     queryKey: ['ruglens-live-tape', proxyUrl, poolAddress],
     queryFn: () => fetchLiveTape(proxyUrl, poolAddress!),
     enabled: Boolean(poolAddress),
-    refetchInterval: 8_000,
-    staleTime: 6_000,
+    refetchInterval: 5_000,
+    staleTime: 4_000,
   })
 
   const trades = tapeQuery.data?.trades?.length ? tapeQuery.data.trades : initialTrades

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
+import { CoinGeckoAttribution } from '@/features/ruglens/ui/coingecko-attribution'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
@@ -274,8 +275,21 @@ export function RuglensFeaturePortfolio() {
                 })}
               </View>
 
-              <Text className="text-center text-[11px] text-neutral-500">{auditQuery.data.audit.attribution}</Text>
+              <CoinGeckoAttribution label={auditQuery.data.audit.attribution} />
             </>
+          ) : auditQuery.isError ? (
+            <View className="gap-2.5 rounded-xl border border-red-300 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40">
+              <Text className="text-sm font-bold text-red-700 dark:text-red-300">Portfolio audit unavailable</Text>
+              <Text className="text-xs text-red-600 dark:text-red-400">
+                {auditQuery.error instanceof Error ? auditQuery.error.message : 'Unable to reach CoinGecko proxy'}
+              </Text>
+              <Pressable
+                className="self-start rounded-lg bg-red-600 px-3 py-1.5"
+                onPress={() => void auditQuery.refetch()}
+              >
+                <Text className="text-xs font-bold text-white">Retry Audit</Text>
+              </Pressable>
+            </View>
           ) : null}
         </View>
       </ScrollView>
