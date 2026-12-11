@@ -18,6 +18,7 @@ import {
 import {
   attachNewTokenSseClient,
   attachTradeSseClient,
+  getWsNewTokens,
   getWsStatus,
   getWsTradesForPool,
   initCoinGeckoWebSocket,
@@ -163,12 +164,37 @@ function isRenouncedAuthority(val) {
   return norm === "no" || norm === "renounced" || norm === "none" || norm === "false";
 }
 
-export function computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades, onChainMint, sellCheck }) {
+export function parseTradePriceUsd(ta = {}, fallbackPriceUsd = 0) {
+  const primary = ta.kind === "sell" ? ta.price_from_in_usd : ta.price_to_in_usd;
+  const secondary = ta.kind === "sell" ? ta.price_to_in_usd : ta.price_from_in_usd;
+  const p1 = Number(primary || 0);
+  if (Number.isFinite(p1) && p1 > 0) return p1;
+  const p2 = Number(secondary || 0);
+  if (Number.isFinite(p2) && p2 > 0) return p2;
+  return Number(fallbackPriceUsd || 0);
+}
+
+export function computeQuickPoolRisk(reserveUsd, createdAt) {
+  const ageDays = createdAt ? Math.max(0, (Date.now() - new Date(createdAt).getTime()) / 86_400_000) : null;
+  const ageLabel =
+    ageDays === null
+      ? "Live"
+      : ageDays < 1
+        ? `${Math.max(1, Math.round(ageDays * 24))}h`
+        : `${Math.floor(ageDays)}d`;
+  if (reserveUsd < 10_000) return { riskBadge: "THIN", ageLabel };
+  if (ageDays !== null && ageDays < 3) return { riskBadge: "NEW", ageLabel };
+  if (reserveUsd < 100_000 || (ageDays !== null && ageDays < 14)) return { riskBadge: "CAUTION", ageLabel };
+  return { riskBadge: "SAFE", ageLabel };
+}
+
+export function computeSafetyVerdict({ address, tokenInfo, topPools, topHolders, recentTrades, onChainMint, sellCheck }) {
   const attrs = tokenInfo?.data?.attributes || {};
   const flags = [];
   let score = 100;
 
-  const primaryPool = topPools?.data?.[0]?.attributes || {};
+  const poolList = topPools?.data || [];
+  const primaryPool = poolList[0]?.attributes || {};
   const reserveUsd = Number(primaryPool.reserve_in_usd || attrs.total_reserve_in_usd || 0);
   if (reserveUsd < 10_000) {
     score -= 35;
@@ -180,16 +206,29 @@ export function computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTr
     flags.push({ level: "OK", label: "Deep pool liquidity", detail: `$${reserveUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD locked in top pool.` });
   }
 
-  const createdAt = primaryPool.pool_created_at ? new Date(primaryPool.pool_created_at) : null;
-  const ageDays = createdAt ? Math.max(0, (Date.now() - createdAt.getTime()) / 86_400_000) : null;
-  if (ageDays !== null && ageDays < 3) {
+  const liquidCreatedTimes = poolList
+    .map((p) => p?.attributes)
+    .filter((a) => a?.pool_created_at && Number(a.reserve_in_usd || 0) >= 25_000)
+    .map((a) => new Date(a.pool_created_at).getTime())
+    .filter((ts) => Number.isFinite(ts));
+  const oldestCreatedMs =
+    liquidCreatedTimes.length > 0
+      ? Math.min(...liquidCreatedTimes)
+      : primaryPool.pool_created_at
+        ? new Date(primaryPool.pool_created_at).getTime()
+        : null;
+  const isNativeSol = address === WRAPPED_SOL_MINT;
+  const ageDays = oldestCreatedMs !== null ? Math.max(0, (Date.now() - oldestCreatedMs) / 86_400_000) : null;
+  if (isNativeSol) {
+    flags.push({ level: "OK", label: "Native Solana asset", detail: "Wrapped SOL is the native Solana network asset." });
+  } else if (ageDays !== null && ageDays < 3) {
     score -= 20;
-    flags.push({ level: "HIGH", label: "Brand-new pool", detail: `Top pool is only ${ageDays.toFixed(1)} days old.` });
+    flags.push({ level: "HIGH", label: "Brand-new pool", detail: `Oldest liquid pool is only ${ageDays.toFixed(1)} days old.` });
   } else if (ageDays !== null && ageDays < 14) {
     score -= 8;
-    flags.push({ level: "MEDIUM", label: "Young pool", detail: `Top pool is ${ageDays.toFixed(1)} days old.` });
+    flags.push({ level: "MEDIUM", label: "Young pool", detail: `Oldest liquid pool is ${ageDays.toFixed(1)} days old.` });
   } else if (ageDays !== null) {
-    flags.push({ level: "OK", label: "Established pool age", detail: `Top pool has traded for ${Math.floor(ageDays)} days.` });
+    flags.push({ level: "OK", label: "Established pool age", detail: `Liquid market has traded for ${Math.floor(ageDays)} days.` });
   }
 
   // Ground-truth On-Chain RPC Mint & Freeze Authority (preferred over CoinGecko metadata)
@@ -300,6 +339,9 @@ export function computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTr
   if (sellRatio !== null && sellRatio > 75 && sells >= 5) {
     score -= 15;
     flags.push({ level: "HIGH", label: "Heavy recent sell pressure", detail: `${sellRatio.toFixed(0)}% of recent volume (${sells} sells vs ${buys} buys) is sell-side.` });
+  } else if (sellRatio !== null && sellRatio > 60 && sells >= 4) {
+    score -= 6;
+    flags.push({ level: "MEDIUM", label: "Elevated sell pressure", detail: `${sellRatio.toFixed(0)}% of recent volume (${sells} sells vs ${buys} buys) is sell-side.` });
   } else if (sellRatio !== null) {
     flags.push({ level: "OK", label: "Balanced recent flow", detail: `${(100 - sellRatio).toFixed(0)}% buy / ${sellRatio.toFixed(0)}% sell across last ${trades.length} trades.` });
   }
@@ -376,7 +418,7 @@ async function runFullTokenScan(address) {
   const ohlcv = ohlcvRes.status === "fulfilled" ? ohlcvRes.value.data : null;
   const sellCheck = sellCheckRes.status === "fulfilled" ? sellCheckRes.value : null;
 
-  const verdict = computeSafetyVerdict({ tokenInfo, topPools, topHolders, recentTrades, onChainMint, sellCheck });
+  const verdict = computeSafetyVerdict({ address, tokenInfo, topPools, topHolders, recentTrades, onChainMint, sellCheck });
   const attrs = tokenInfo?.data?.attributes || {};
   const pMap = priceData?.data?.attributes || {};
   const priceUsd = Number(pMap.token_prices?.[address] || prelimPrice || 0);
@@ -390,7 +432,7 @@ async function runFullTokenScan(address) {
       txHash: ta.tx_hash || "",
       kind: ta.kind || "buy",
       volumeUsd: volUsd,
-      priceUsd: Number(ta.price_to_in_usd || ta.price_from_in_usd || priceUsd),
+      priceUsd: parseTradePriceUsd(ta, priceUsd),
       timestamp: ta.block_timestamp || null,
       isWhale: volUsd >= 5_000,
       source: "rest",
@@ -554,7 +596,7 @@ const server = http.createServer(async (req, res) => {
           txHash: ta.tx_hash || "",
           kind: ta.kind || "buy",
           volumeUsd: volUsd,
-          priceUsd: Number(ta.price_to_in_usd || ta.price_from_in_usd || 0),
+          priceUsd: parseTradePriceUsd(ta, 0),
           timestamp: ta.block_timestamp || null,
           isWhale: volUsd >= 5_000,
           source: "rest",
@@ -592,10 +634,12 @@ const server = http.createServer(async (req, res) => {
       if (!signature || typeof signature !== "string" || signature.length < 32 || !isValidSolanaAddress(mint)) {
         return sendJson(res, 400, { error: "Valid signature and Solana token mint are required." });
       }
-      let verifiedOnChain = await verifyAttestationOnChain(signature, cluster);
+      const safeScore = Math.max(0, Math.min(100, Number(score || 0)));
+      const expectedMemo = { mint, score: safeScore, isSgt: Boolean(isSgt) };
+      let verifiedOnChain = await verifyAttestationOnChain(signature, cluster, expectedMemo);
       if (!verifiedOnChain) {
         await new Promise((r) => setTimeout(r, 1_500));
-        verifiedOnChain = await verifyAttestationOnChain(signature, cluster);
+        verifiedOnChain = await verifyAttestationOnChain(signature, cluster, expectedMemo);
       }
       if (!verifiedOnChain) {
         return sendJson(res, 422, {
@@ -729,46 +773,71 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // 4. Trending Solana Pools
+    // 4. Trending Solana Pools (with server-side quick risk badges)
     if (url.pathname === "/api/solana/trending") {
       const { data, cached } = await cgFetch("/onchain/networks/solana/trending_pools?page=1", 30_000);
       const pools = (data?.data || []).slice(0, 12).map((p) => {
         const a = p.attributes || {};
         const baseId = p.relationships?.base_token?.data?.id || "";
+        const reserveUsd = Number(a.reserve_in_usd || 0);
+        const createdAt = a.pool_created_at || null;
         return {
           poolAddress: a.address,
           tokenAddress: baseId.replace(/^solana_/, ""),
           name: a.name,
           priceUsd: Number(a.base_token_price_usd || 0),
           change24h: Number(a.price_change_percentage?.h24 || 0),
-          reserveUsd: Number(a.reserve_in_usd || 0),
+          reserveUsd,
           volume24hUsd: Number(a.volume_usd?.h24 || 0),
-          createdAt: a.pool_created_at || null,
+          createdAt,
+          ...computeQuickPoolRisk(reserveUsd, createdAt),
+          source: "trending",
         };
       });
       return sendJson(res, 200, { cached, pools, attribution: "Data powered by CoinGecko API" });
     }
 
-    // 5. Analyst-Exclusive New Solana Pools Megafilter
+    // 5. Analyst-Exclusive New Solana Pools Megafilter + Live G4 WebSocket Launches
     if (url.pathname === "/api/solana/new-pools") {
       const { data, cached } = await cgFetch(
         "/onchain/pools/megafilter?networks=solana&sort=pool_created_at_desc&reserve_in_usd_min=15000&page=1",
         30_000
       );
-      const pools = (data?.data || []).slice(0, 12).map((p) => {
+      const megafilterPools = (data?.data || []).slice(0, 12).map((p) => {
         const a = p.attributes || {};
         const baseId = p.relationships?.base_token?.data?.id || "";
+        const reserveUsd = Number(a.reserve_in_usd || 0);
+        const createdAt = a.pool_created_at || null;
         return {
           poolAddress: a.address,
           tokenAddress: baseId.replace(/^solana_/, ""),
           name: a.name,
           priceUsd: Number(a.base_token_price_usd || 0),
           change24h: Number(a.price_change_percentage?.h24 || 0),
-          reserveUsd: Number(a.reserve_in_usd || 0),
+          reserveUsd,
           volume24hUsd: Number(a.volume_usd?.h24 || 0),
-          createdAt: a.pool_created_at || null,
+          createdAt,
+          ...computeQuickPoolRisk(reserveUsd, createdAt),
+          source: "megafilter",
         };
       });
+      const wsLaunches = getWsNewTokens()
+        .filter((t) => isValidSolanaAddress(t.tokenAddress) && t.reserveUsd >= 10_000)
+        .slice(0, 4)
+        .map((t) => ({
+          poolAddress: t.poolAddress || t.tokenAddress,
+          tokenAddress: t.tokenAddress,
+          name: `${t.symbol} / SOL`,
+          priceUsd: Number(t.priceUsd || 0),
+          change24h: 0,
+          reserveUsd: Number(t.reserveUsd || 0),
+          volume24hUsd: 0,
+          createdAt: t.timestamp || null,
+          ...computeQuickPoolRisk(Number(t.reserveUsd || 0), t.timestamp || null),
+          source: "ws",
+        }));
+      const seen = new Set(wsLaunches.map((p) => p.tokenAddress));
+      const pools = [...wsLaunches, ...megafilterPools.filter((p) => !seen.has(p.tokenAddress))].slice(0, 14);
       return sendJson(res, 200, { cached, pools, attribution: "Data powered by CoinGecko API" });
     }
 

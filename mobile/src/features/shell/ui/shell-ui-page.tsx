@@ -4,11 +4,26 @@ import { cn } from 'heroui-native/utils'
 
 type ShellUiPageProps = PropsWithChildren<{
   centered?: boolean
+  scrollable?: boolean
   contentClassName?: string
   contentContainerClassName?: string
 }>
 
-export function ShellUiPage({ centered, contentClassName, contentContainerClassName, children }: ShellUiPageProps) {
+export function ShellUiPage({
+  centered,
+  scrollable = true,
+  contentClassName,
+  contentContainerClassName,
+  children,
+}: ShellUiPageProps) {
+  if (!scrollable) {
+    return (
+      <View className={cn('flex-1 bg-white px-4 py-2 dark:bg-black', contentContainerClassName)}>
+        <View className={cn('flex-1 gap-4', contentClassName)}>{children}</View>
+      </View>
+    )
+  }
+
   return (
     <ScrollView
       className="flex-1 bg-white dark:bg-black"
@@ -21,6 +36,7 @@ export function ShellUiPage({ centered, contentClassName, contentContainerClassN
         contentContainerClassName,
       )}
       contentInsetAdjustmentBehavior="automatic"
+      showsVerticalScrollIndicator={false}
     >
       <View className={cn('gap-6', contentClassName)}>{children}</View>
     </ScrollView>

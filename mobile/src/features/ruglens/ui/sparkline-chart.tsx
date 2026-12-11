@@ -38,7 +38,7 @@ export function SparklineChart({ ohlcv, height = 96 }: SparklineChartProps) {
   return (
     <View className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
       <View className="mb-1 flex-row items-center justify-between">
-        <Text className="text-xs font-medium text-neutral-500">24h Pool OHLCV ({closes.length}h)</Text>
+        <Text className="text-xs font-medium text-neutral-500">Pool OHLCV ({closes.length}h)</Text>
         <Text className="text-xs text-neutral-500">
           L {formatUsdCompact(min)} · H {formatUsdCompact(max)}
         </Text>

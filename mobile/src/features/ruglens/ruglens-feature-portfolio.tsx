@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native'
+import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 import { CoinGeckoAttribution } from '@/features/ruglens/ui/coingecko-attribution'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
@@ -110,7 +110,7 @@ export function RuglensFeaturePortfolio() {
 
   return (
     <ShellUiPage>
-      <ScrollView className="flex-1" contentContainerClassName="gap-4 pb-10" showsVerticalScrollIndicator={false}>
+      <View className="gap-4 pb-10">
         {/* MWA Identity + .skr Domain + Seeker Genesis Token Card */}
         <View className="gap-3 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
           <View className="flex-row items-center justify-between">
@@ -163,7 +163,7 @@ export function RuglensFeaturePortfolio() {
                 {seekerQuery.data?.hasSgt
                   ? `Verified on-chain SGT #${seekerQuery.data.sgtMemberNumber}`
                   : judgePreviewSgt
-                    ? 'Judge Preview Mode active (adds |SGT tag to MWA Memo attestations)'
+                    ? 'Judge Preview active (unlocks unlimited Watchlist UI locally; real SGT required for on-chain |SGT)'
                     : 'Not detected on connected wallet'}
               </Text>
             </View>
@@ -213,13 +213,16 @@ export function RuglensFeaturePortfolio() {
           </View>
 
           {auditQuery.isLoading ? (
-            <View className="items-center gap-2 py-6">
-              <ActivityIndicator color="#10B981" size="large" />
-              <Text className="text-xs text-neutral-500">
-                {account
-                  ? 'Reading Mainnet SPL holdings & scoring via CoinGecko Analyst API...'
-                  : 'Loading live CoinGecko portfolio rug audit...'}
-              </Text>
+            <View className="gap-4 py-4">
+              <View className="items-center gap-2 py-2">
+                <ActivityIndicator color="#10B981" size="large" />
+                <Text className="text-center text-xs text-neutral-500">
+                  {account
+                    ? 'Reading Mainnet SPL holdings & scoring via CoinGecko Analyst API...'
+                    : 'Loading live CoinGecko portfolio rug audit...'}
+                </Text>
+              </View>
+              <CoinGeckoAttribution />
             </View>
           ) : auditQuery.data?.audit ? (
             <>
@@ -301,10 +304,11 @@ export function RuglensFeaturePortfolio() {
               >
                 <Text className="text-xs font-bold text-white">Retry Audit</Text>
               </Pressable>
+              <CoinGeckoAttribution />
             </View>
           ) : null}
         </View>
-      </ScrollView>
+      </View>
     </ShellUiPage>
   )
 }

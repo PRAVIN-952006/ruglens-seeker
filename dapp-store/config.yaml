@@ -43,5 +43,5 @@ release:
         crowd-verified MWA Seeker Community Audits with native Camera QR scanning,
         .skr identity, Seeker Genesis Token (SGT) verification, and live SPL
         portfolio rug audits.
-      new_in_version: v1.2.0 release with CoinGecko Analyst WebSocket live tape, on-chain RPC Mint & Freeze authority verification, Jupiter honeypot sellability pre-checks, crowd-verified Seeker Community Audits, per-token Guardian thresholds, and lean release APK.
+      new_in_version: v1.2.0 release with CoinGecko Analyst WebSocket live trade tape, risk-scored Long-Tail Radar with live G4 launches, Zero-Tap Clipboard Pre-Swap Shield, on-chain RPC Mint & Freeze authority verification, Jupiter honeypot sellability pre-checks, strict Memo-verified Seeker Community Audits, and per-token Guardian thresholds.
       saga_features: Native MWA signing, .skr domain resolution, SGT verification & Pro perks, Camera QR scan, haptic risk alerts, Android Guardian notifications.

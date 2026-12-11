@@ -384,7 +384,7 @@ export function SafetyVerdictCard({ data, isSaved, onToggleSave }: SafetyVerdict
         >
           <View className="flex-1 pr-2">
             <Text className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
-              On-Chain Memo Attested{hasSgt ? ' (SGT Verified)' : ''}
+              On-Chain Memo Attested{verifiedOnChainSgt ? ' (SGT Verified)' : ''}
             </Text>
             <Text className="text-[11px] text-neutral-600 dark:text-neutral-400" numberOfLines={1}>
               Tx: {attestSig.slice(0, 22)}...

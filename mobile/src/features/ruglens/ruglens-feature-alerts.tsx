@@ -101,7 +101,7 @@ export function RuglensFeatureAlerts() {
             onPress={triggerSimulatedRugAlert}
           >
             <Ionicons color="#FFFFFF" name="notifications" size={15} />
-            <Text className="text-xs font-bold text-white">Simulate Rug Drain (Judge Demo)</Text>
+            <Text className="text-xs font-bold text-white">Test Guardian Alert</Text>
           </Pressable>
 
           {watchlist.length === 0 ? (

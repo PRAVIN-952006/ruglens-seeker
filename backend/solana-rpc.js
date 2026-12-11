@@ -122,7 +122,18 @@ export async function fetchWalletHoldingsOnChain(ownerAddress) {
     .slice(0, 20);
 }
 
-export async function verifyAttestationOnChain(signature, cluster = "devnet") {
+export function verifyAttestationMemoMatch(memoText, expected = {}) {
+  if (typeof memoText !== "string" || !memoText.includes("RugLens")) return false;
+  if (expected.mint && !memoText.includes(String(expected.mint).slice(0, 12))) return false;
+  if (expected.score !== undefined && expected.score !== null) {
+    const scoreToken = `${Math.max(0, Math.min(100, Number(expected.score)))}/100`;
+    if (!memoText.includes(scoreToken)) return false;
+  }
+  if (expected.isSgt && !memoText.includes("|SGT")) return false;
+  return true;
+}
+
+export async function verifyAttestationOnChain(signature, cluster = "devnet", expected = {}) {
   const targetCluster = normalizeCluster(cluster);
   try {
     const tx = await solanaRpcCall(
@@ -133,9 +144,11 @@ export async function verifyAttestationOnChain(signature, cluster = "devnet") {
     );
     if (!tx || tx.meta?.err) return false;
     const logs = (tx.meta?.logMessages || []).join("\n");
-    if (logs.includes("RugLens")) return true;
+    if (verifyAttestationMemoMatch(logs, expected)) return true;
     const instructions = tx.transaction?.message?.instructions || [];
-    return instructions.some((ix) => typeof ix?.parsed === "string" && ix.parsed.includes("RugLens"));
+    return instructions.some(
+      (ix) => typeof ix?.parsed === "string" && verifyAttestationMemoMatch(ix.parsed, expected)
+    );
   } catch {
     return false;
   }

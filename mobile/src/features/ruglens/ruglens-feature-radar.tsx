@@ -21,6 +21,19 @@ import {
 
 type RadarMode = 'trending' | 'megafilter' | 'watchlist'
 
+function getRiskPillStyle(badge?: RadarPool['riskBadge']) {
+  switch (badge) {
+    case 'SAFE':
+      return { bg: 'bg-emerald-500/15', text: 'text-emerald-700 dark:text-emerald-400', label: 'SAFE' }
+    case 'NEW':
+      return { bg: 'bg-sky-500/15', text: 'text-sky-700 dark:text-sky-400', label: 'NEW' }
+    case 'THIN':
+      return { bg: 'bg-red-500/15', text: 'text-red-700 dark:text-red-400', label: 'THIN LIQ' }
+    default:
+      return { bg: 'bg-amber-500/15', text: 'text-amber-700 dark:text-amber-400', label: 'CAUTION' }
+  }
+}
+
 export function RuglensFeatureRadar() {
   const router = useRouter()
   const proxyUrl = useStore($proxyUrl)
@@ -50,7 +63,7 @@ export function RuglensFeatureRadar() {
   const activeQuery = mode === 'trending' ? trendingQuery : megafilterQuery
 
   return (
-    <ShellUiPage>
+    <ShellUiPage scrollable={false}>
       <View className="flex-1 gap-3">
         {/* Mode Switcher */}
         <View className="flex-row gap-1.5 rounded-xl bg-neutral-100 p-1 dark:bg-neutral-900">
@@ -81,7 +94,7 @@ export function RuglensFeatureRadar() {
 
         <ScrollView
           className="flex-1"
-          contentContainerClassName="gap-2.5 pb-10"
+          contentContainerClassName="gap-2.5 pb-4"
           refreshControl={
             mode !== 'watchlist' ? (
               <RefreshControl
@@ -144,43 +157,59 @@ export function RuglensFeatureRadar() {
             </View>
           ) : (
             <>
-              {(activeQuery.data?.pools || []).map((pool: RadarPool) => (
-                <Pressable
-                  key={pool.poolAddress}
-                  className="flex-row items-center justify-between rounded-2xl border border-neutral-200 bg-white p-3.5 dark:border-neutral-800 dark:bg-neutral-950"
-                  onPress={() => openTokenScan(pool.tokenAddress)}
-                >
-                  <View className="flex-1 pr-2">
-                    <Text className="text-sm font-bold text-neutral-950 dark:text-white" numberOfLines={1}>
-                      {pool.name}
-                    </Text>
-                    <Text className="mt-0.5 text-xs text-neutral-500">
-                      Liq {formatUsdCompact(pool.reserveUsd)} · 24h Vol {formatUsdCompact(pool.volume24hUsd)}
-                    </Text>
-                  </View>
-                  <View className="items-end">
-                    <Text className="text-sm font-semibold text-neutral-950 dark:text-white">
-                      {formatUsdCompact(pool.priceUsd)}
-                    </Text>
-                    <Text
-                      className={`text-xs font-semibold ${
-                        pool.change24h >= 0
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-red-600 dark:text-red-400'
-                      }`}
-                    >
-                      {pool.change24h >= 0 ? '+' : ''}
-                      {pool.change24h.toFixed(1)}%
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
+              {(activeQuery.data?.pools || []).map((pool: RadarPool) => {
+                const risk = getRiskPillStyle(pool.riskBadge)
+                return (
+                  <Pressable
+                    key={`${pool.poolAddress}-${pool.tokenAddress}`}
+                    className="flex-row items-center justify-between rounded-2xl border border-neutral-200 bg-white p-3.5 dark:border-neutral-800 dark:bg-neutral-950"
+                    onPress={() => openTokenScan(pool.tokenAddress)}
+                  >
+                    <View className="flex-1 gap-1 pr-2">
+                      <View className="flex-row items-center gap-1.5">
+                        <Text className="shrink text-sm font-bold text-neutral-950 dark:text-white" numberOfLines={1}>
+                          {pool.name}
+                        </Text>
+                        <Text className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${risk.bg} ${risk.text}`}>
+                          {risk.label}
+                        </Text>
+                        {pool.source === 'ws' && (
+                          <Text className="rounded bg-emerald-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                            LIVE WS
+                          </Text>
+                        )}
+                      </View>
+                      <Text className="text-xs text-neutral-500">
+                        Liq {formatUsdCompact(pool.reserveUsd)} · 24h Vol {formatUsdCompact(pool.volume24hUsd)}
+                        {pool.ageLabel ? ` · ${pool.ageLabel}` : ''}
+                      </Text>
+                    </View>
+                    <View className="items-end">
+                      <Text className="text-sm font-semibold text-neutral-950 dark:text-white">
+                        {formatUsdCompact(pool.priceUsd)}
+                      </Text>
+                      <Text
+                        className={`text-xs font-semibold ${
+                          pool.change24h >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {pool.change24h >= 0 ? '+' : ''}
+                        {pool.change24h.toFixed(1)}%
+                      </Text>
+                    </View>
+                  </Pressable>
+                )
+              })}
             </>
           )}
-          <View className="pt-1">
-            <CoinGeckoAttribution label={activeQuery.data?.attribution || 'Data powered by CoinGecko API'} />
-          </View>
         </ScrollView>
+
+        {/* Pinned Above-the-Fold CoinGecko API Attribution */}
+        <View className="pb-1">
+          <CoinGeckoAttribution label={activeQuery.data?.attribution || 'Data powered by CoinGecko API'} />
+        </View>
       </View>
     </ShellUiPage>
   )

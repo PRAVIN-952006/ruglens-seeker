@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, AppState, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import * as Clipboard from 'expo-clipboard'
@@ -20,6 +20,7 @@ import {
   removeWatchlist,
   upsertWatchlist,
 } from '@/features/ruglens/data-access/watchlist-store'
+import { CoinGeckoAttribution } from '@/features/ruglens/ui/coingecko-attribution'
 import { SafetyVerdictCard } from '@/features/ruglens/ui/safety-verdict-card'
 import { QrScannerModal } from '@/features/ruglens/ui/qr-scanner-modal'
 
@@ -38,12 +39,37 @@ export function RuglensFeatureScan() {
   const [inputError, setInputError] = useState<string | null>(null)
   const [qrOpen, setQrOpen] = useState(false)
   const [slowWarmupAddr, setSlowWarmupAddr] = useState<string | null>(null)
+  const [clipboardMint, setClipboardMint] = useState<string | null>(null)
+  const dismissedClipRef = useRef<string | null>(null)
 
   if (syncedAddress !== activeAddress) {
     setSyncedAddress(activeAddress)
     setInput(activeAddress)
     setInputError(null)
   }
+
+  // Zero-Tap Clipboard Pre-Swap Shield: auto-detects Solana mints when returning from Telegram/X/DexScreener
+  useEffect(() => {
+    async function inspectClipboard() {
+      try {
+        const hasStr = await Clipboard.hasStringAsync()
+        if (!hasStr) return
+        const clip = await Clipboard.getStringAsync()
+        const detected = extractSolanaAddress(clip || '')
+        if (detected && detected !== activeAddress && detected !== dismissedClipRef.current) {
+          setClipboardMint(detected)
+        }
+      } catch {
+        // Ignore clipboard permission denials cleanly
+      }
+    }
+
+    void inspectClipboard()
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void inspectClipboard()
+    })
+    return () => sub.remove()
+  }, [activeAddress])
 
   const scanQuery = useQuery({
     queryKey: ['ruglens-scan', proxyUrl, activeAddress],
@@ -69,6 +95,7 @@ export function RuglensFeatureScan() {
       return
     }
     setInputError(null)
+    setClipboardMint(null)
     setInput(addr)
     $selectedScanAddress.set(addr)
   }
@@ -91,7 +118,42 @@ export function RuglensFeatureScan() {
 
   return (
     <ShellUiPage>
-      <ScrollView className="flex-1" contentContainerClassName="gap-4 pb-10" showsVerticalScrollIndicator={false}>
+      <View className="gap-4 pb-10">
+        {/* Zero-Tap Clipboard Pre-Swap Shield Banner */}
+        {clipboardMint && (
+          <View className="flex-row items-center justify-between gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-3">
+            <View className="flex-1 flex-row items-center gap-2">
+              <Ionicons color="#10B981" name="shield-checkmark" size={18} />
+              <View className="flex-1">
+                <Text className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  Solana Mint Detected in Clipboard
+                </Text>
+                <Text className="text-[11px] text-neutral-600 dark:text-neutral-400" numberOfLines={1}>
+                  {clipboardMint.slice(0, 8)}...{clipboardMint.slice(-6)} · Tap for instant rug check
+                </Text>
+              </View>
+            </View>
+            <View className="flex-row items-center gap-1.5">
+              <Pressable
+                className="rounded-lg bg-emerald-600 px-2.5 py-1.5"
+                onPress={() => handleScanSubmit(clipboardMint)}
+              >
+                <Text className="text-[11px] font-bold text-white">Scan Now</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Dismiss clipboard banner"
+                className="p-1"
+                onPress={() => {
+                  dismissedClipRef.current = clipboardMint
+                  setClipboardMint(null)
+                }}
+              >
+                <Ionicons color="#9CA3AF" name="close" size={16} />
+              </Pressable>
+            </View>
+          </View>
+        )}
+
         <View className="gap-3 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
           <View className="flex-row items-center justify-between">
             <View className="flex-1 pr-2">
@@ -170,23 +232,26 @@ export function RuglensFeatureScan() {
         </View>
 
         {scanQuery.isLoading && (
-          <View className="items-center gap-2 rounded-2xl border border-neutral-200 bg-white p-8 dark:border-neutral-800 dark:bg-neutral-950">
-            <ActivityIndicator color="#10B981" size="large" />
-            <Text className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-              {slowWarmup
-                ? 'Waking CoinGecko Analyst engine...'
-                : 'Checking CoinGecko pools, Solana RPC authorities & Jupiter exit route...'}
-            </Text>
-            {slowWarmup && (
-              <Text className="text-center text-[11px] text-neutral-500">
-                First cold request can take a few seconds. Subsequent scans render in &lt;300ms.
+          <View className="gap-4 rounded-2xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-950">
+            <View className="items-center gap-2 py-2">
+              <ActivityIndicator color="#10B981" size="large" />
+              <Text className="text-center text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                {slowWarmup
+                  ? 'Waking CoinGecko Analyst engine...'
+                  : 'Checking CoinGecko pools, Solana RPC authorities & Jupiter exit route...'}
               </Text>
-            )}
+              {slowWarmup && (
+                <Text className="text-center text-[11px] text-neutral-500">
+                  First cold request can take a few seconds. Subsequent scans render in &lt;300ms.
+                </Text>
+              )}
+            </View>
+            <CoinGeckoAttribution showVersion />
           </View>
         )}
 
         {scanQuery.isError && (
-          <View className="gap-2.5 rounded-2xl border border-red-300 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40">
+          <View className="gap-3 rounded-2xl border border-red-300 bg-red-50 p-4 dark:border-red-900 dark:bg-red-950/40">
             <Text className="text-sm font-bold text-red-700 dark:text-red-300">Scan unavailable</Text>
             <Text className="text-xs text-red-600 dark:text-red-400">
               {scanQuery.error instanceof Error ? scanQuery.error.message : 'Unable to reach CoinGecko proxy'}
@@ -197,6 +262,7 @@ export function RuglensFeatureScan() {
             >
               <Text className="text-xs font-bold text-white">Retry Scan</Text>
             </Pressable>
+            <CoinGeckoAttribution showVersion />
           </View>
         )}
 
@@ -229,7 +295,7 @@ export function RuglensFeatureScan() {
             }}
           />
         )}
-      </ScrollView>
+      </View>
 
       <QrScannerModal
         onClose={() => setQrOpen(false)}

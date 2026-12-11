@@ -95,6 +95,9 @@ export interface RadarPool {
   reserveUsd: number
   volume24hUsd: number
   createdAt: string | null
+  riskBadge?: 'SAFE' | 'CAUTION' | 'NEW' | 'THIN'
+  ageLabel?: string
+  source?: 'trending' | 'megafilter' | 'ws'
 }
 
 export interface RadarResponse {
@@ -426,12 +429,29 @@ export function fetchNewPoolsMegafilter(baseUrl: string): Promise<RadarResponse>
   return fetchBackendJson<RadarResponse>(baseUrl, '/api/solana/new-pools')
 }
 
+const SUBSCRIPT_DIGITS = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉']
+
+function toSubscript(num: number): string {
+  return String(num)
+    .split('')
+    .map((ch) => SUBSCRIPT_DIGITS[Number(ch)] ?? ch)
+    .join('')
+}
+
 export function formatUsdCompact(n: number): string {
   if (!Number.isFinite(n) || n === 0) return '$0'
-  if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(2)}B`
-  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`
-  if (n >= 1_000) return `$${(n / 1_000).toFixed(1)}K`
-  if (n >= 1) return `$${n.toFixed(2)}`
-  if (n >= 0.001) return `$${n.toFixed(5)}`
-  return `$${n.toExponential(2)}`
+  const abs = Math.abs(n)
+  const sign = n < 0 ? '-' : ''
+  if (abs >= 1_000_000_000) return `${sign}$${(abs / 1_000_000_000).toFixed(2)}B`
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`
+  if (abs >= 1) return `${sign}$${abs.toFixed(2)}`
+  if (abs >= 0.01) return `${sign}$${abs.toFixed(4)}`
+  if (abs >= 0.0001) return `${sign}$${abs.toFixed(6)}`
+  const fixed = abs.toFixed(14)
+  const match = fixed.match(/^0\.(0+)([1-9]\d{0,3})/)
+  if (match) {
+    return `${sign}$0.0${toSubscript(match[1].length)}${match[2]}`
+  }
+  return `${sign}$${abs.toFixed(6)}`
 }
