@@ -226,19 +226,31 @@ export function RuglensFeaturePortfolio() {
               <View className="flex-row gap-2">
                 <View className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
                   <Text className="text-[10px] uppercase text-neutral-500">Wallet Safety</Text>
-                  <Text className="mt-0.5 text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
+                  <Text
+                    adjustsFontSizeToFit
+                    className="mt-0.5 text-xl font-extrabold text-emerald-600 dark:text-emerald-400"
+                    numberOfLines={1}
+                  >
                     {auditQuery.data.audit.walletSafetyScore}/100
                   </Text>
                 </View>
                 <View className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
                   <Text className="text-[10px] uppercase text-neutral-500">Total Value</Text>
-                  <Text className="mt-0.5 text-xl font-extrabold text-neutral-950 dark:text-white">
+                  <Text
+                    adjustsFontSizeToFit
+                    className="mt-0.5 text-xl font-extrabold text-neutral-950 dark:text-white"
+                    numberOfLines={1}
+                  >
                     {formatUsdCompact(auditQuery.data.audit.totalValueUsd)}
                   </Text>
                 </View>
                 <View className="flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
                   <Text className="text-[10px] uppercase text-neutral-500">At Risk</Text>
-                  <Text className="mt-0.5 text-xl font-extrabold text-amber-600 dark:text-amber-400">
+                  <Text
+                    adjustsFontSizeToFit
+                    className="mt-0.5 text-xl font-extrabold text-amber-600 dark:text-amber-400"
+                    numberOfLines={1}
+                  >
                     {formatUsdCompact(auditQuery.data.audit.valueAtRiskUsd)}
                   </Text>
                 </View>

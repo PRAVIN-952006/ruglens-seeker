@@ -4,15 +4,25 @@ import { Platform } from 'react-native'
 const GUARDIAN_CHANNEL_ID = 'ruglens-guardian'
 const ANDROID_IMPORTANCE_MAX = 5
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-})
+let handlerConfigured = false
+
+function ensureNotificationHandler() {
+  if (handlerConfigured) return
+  handlerConfigured = true
+  try {
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+    })
+  } catch {
+    // Graceful no-op on Android builds without push notification runtime
+  }
+}
 
 export async function ensureGuardianNotificationChannel(): Promise<boolean> {
   if (Platform.OS === 'android') {
@@ -41,6 +51,7 @@ export async function fireGuardianNotification({
   address: string
 }): Promise<boolean> {
   try {
+    ensureNotificationHandler()
     const granted = await ensureGuardianNotificationChannel()
     if (!granted) return false
 

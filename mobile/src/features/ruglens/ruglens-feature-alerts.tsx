@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Pressable, ScrollView, Text, TextInput, Vibration, View } from 'react-native'
+import { Pressable, Text, TextInput, Vibration, View } from 'react-native'
 import { CoinGeckoAttribution } from '@/features/ruglens/ui/coingecko-attribution'
 import { useStore } from '@nanostores/react'
 import { useRouter } from 'expo-router'
@@ -54,7 +54,7 @@ export function RuglensFeatureAlerts() {
 
   return (
     <ShellUiPage>
-      <ScrollView className="flex-1" contentContainerClassName="gap-4 pb-10" showsVerticalScrollIndicator={false}>
+      <View className="gap-4 pb-10">
         {/* Guardian Alert Banner */}
         {simulatedAlert && (
           <Pressable
@@ -239,7 +239,7 @@ export function RuglensFeatureAlerts() {
             showVersion
           />
         </View>
-      </ScrollView>
+      </View>
     </ShellUiPage>
   )
 }
